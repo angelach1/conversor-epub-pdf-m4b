@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "book2m4b"
+version = "0.1.0"
+description = "Conversor de libros EPUB a audiolibros M4B con capítulos y portada."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "ebooklib>=0.18",
+    "beautifulsoup4>=4.12.0",
+    "lxml>=5.0.0",
+    "Pillow>=10.0.0",
+    "edge-tts>=6.1.0",
+    "rich>=13.7.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "mutagen>=1.47.0",
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+book2m4b = "book2m4b.cli.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,126 @@
+"""Ejecución segura de ffmpeg y ffprobe en Windows y utilidades de audio."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+from book2m4b.core.exceptions import PackagingError
+from book2m4b.utils.ffmpeg_locator import locate_ffmpeg
+
+
+def _subprocess_kwargs() -> dict[str, object]:
+    """Devuelve argumentos estándar para ocultar ventanas de consola en Windows."""
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
+def format_concat_path(path: Path) -> str:
+    """Formatea una ruta absoluta para el demuxer concat de FFmpeg en Windows."""
+    posix_path = path.resolve().as_posix()
+    escaped = posix_path.replace("'", r"'\''")
+    return f"file '{escaped}'"
+
+
+def write_concat_list(audio_paths: list[Path], list_path: Path) -> Path:
+    """Escribe un archivo `concat_list.txt` en UTF-8 con rutas compatibles con FFmpeg."""
+    lines = [format_concat_path(p) for p in audio_paths]
+    list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return list_path
+
+
+def run_ffmpeg(args: list[str], ffmpeg_path: Path | None = None) -> None:
+    """Ejecuta `ffmpeg` con los argumentos dados y captura `stderr` para diagnóstico."""
+    binary = ffmpeg_path or locate_ffmpeg().ffmpeg
+    cmd = [str(binary), *args]
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        **_subprocess_kwargs(),
+    )
+    if result.returncode != 0:
+        stderr_tail = (result.stderr or "").strip()[-1500:]
+        raise PackagingError(
+            f"FFmpeg falló con código {result.returncode}.\nComando: {' '.join(cmd)}\n"
+            f"Detalle:\n{stderr_tail}"
+        )
+
+
+def run_ffprobe(args: list[str], ffprobe_path: Path | None = None) -> str:
+    """Ejecuta `ffprobe` y devuelve su salida estándar."""
+    binary = ffprobe_path or locate_ffmpeg().ffprobe
+    cmd = [str(binary), *args]
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        **_subprocess_kwargs(),
+    )
+    if result.returncode != 0:
+        stderr_tail = (result.stderr or "").strip()[-1500:]
+        raise PackagingError(
+            f"FFprobe falló con código {result.returncode}.\nComando: {' '.join(cmd)}\n"
+            f"Detalle:\n{stderr_tail}"
+        )
+    return result.stdout.strip()
+
+
+def get_audio_duration_ms(audio_path: Path, ffprobe_path: Path | None = None) -> int:
+    """Obtiene la duración exacta de un archivo de audio en milisegundos."""
+    if not audio_path.is_file():
+        raise PackagingError(f"No existe el archivo de audio para medir duración: {audio_path}")
+
+    output = run_ffprobe(
+        [
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(audio_path),
+        ],
+        ffprobe_path=ffprobe_path,
+    )
+    try:
+        seconds = float(output)
+    except ValueError as exc:
+        raise PackagingError(
+            f"No se pudo interpretar la duración de '{audio_path}': '{output}'"
+        ) from exc
+
+    return max(1, round(seconds * 1000))
+
+
+def concat_mp3_copy(
+    chunk_paths: list[Path],
+    output_path: Path,
+    list_path: Path,
+    ffmpeg_path: Path | None = None,
+) -> Path:
+    """Concatena múltiples fragmentos MP3 en un único archivo sin recodificar."""
+    if not chunk_paths:
+        raise PackagingError("Se requiere al menos un fragmento MP3 para concatenar.")
+
+    write_concat_list(chunk_paths, list_path)
+    run_ffmpeg(
+        [
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(list_path),
+            "-c",
+            "copy",
+            str(output_path),
+        ],
+        ffmpeg_path=ffmpeg_path,
+    )
+    return output_path

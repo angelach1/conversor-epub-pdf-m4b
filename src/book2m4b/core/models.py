@@ -1,0 +1,61 @@
+"""Modelos de dominio tipados para Book2M4B."""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+
+@dataclass(slots=True)
+class BookMetadata:
+    """Metadatos principales de un libro electrónico."""
+
+    title: str
+    author: str
+    language: str
+    cover_bytes: bytes | None = None
+    cover_ext: str | None = None
+
+
+@dataclass(slots=True)
+class Chapter:
+    """Representa un capítulo extraído con su orden y texto limpio."""
+
+    index: int
+    title: str
+    text: str
+
+
+@dataclass(slots=True)
+class Book:
+    """Libro completo compuesto por sus metadatos y lista de capítulos."""
+
+    metadata: BookMetadata
+    chapters: list[Chapter] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class ConversionConfig:
+    """Configuración para el pipeline de conversión de libro a M4B."""
+
+    input_path: Path
+    output_path: Path
+    voice: str = "es-ES-AlvaroNeural"
+    rate: str = "+0%"
+    pitch: str = "+0Hz"
+    bitrate: str = "64k"
+    max_concurrency: int = 3
+    keep_temp: bool = False
+
+
+@dataclass(slots=True)
+class ProgressEvent:
+    """Evento de progreso emitido durante la conversión para desacoplar UI/CLI."""
+
+    stage: str
+    current: int
+    total: int
+    message: str
+
+
+# Tipo de callback opcional para reportar progreso a CLI o GUI
+ProgressCallback = Callable[[ProgressEvent], None]

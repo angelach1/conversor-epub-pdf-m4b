@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Book2M4B outputs y temporales
+*.m4b
+*.mp3
+book2m4b_temp_*/
+assets/bin/*.exe
+
