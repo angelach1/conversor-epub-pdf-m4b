@@ -54,8 +54,10 @@ EJECUTA ESTOS PASOS EN ORDEN Y VERIFICA CADA UNO ANTES DE CONTINUAR:
 
 1. En `extractors/base.py`, crea la clase abstracta `BaseExtractor` con método `extract(self, file_path: Path) -> Book`.
 2. En `extractors/text_cleaner.py`, implementa la limpieza del texto extraído de HTML:
+   - Usa el parser `"html.parser"` o `"xml"` según corresponda en BeautifulSoup para evitar `XMLParsedAsHTMLWarning`.
    - Elimina etiquetas `<script>`, `<style>`, `<nav>`, `<sup>` (notas al pie numéricas molestas al leerse en voz alta).
-   - Preserva separaciones de párrafos (`\n\n`) entre bloques `<p>`, `<h1>`-`<h6>`, `<li>`, `<blockquote>`.
+   - Sustituye cualquier salto de línea interno (`\r`, `\n`) y tabulador dentro de cada bloque HTML (`<p>`, `<h1>`-`<h6>`, `<li>`, `<blockquote>`) por un espacio simple y colapsa espacios múltiples en uno solo, evitando pausas antinaturales en mitad de las frases, uniendo después los distintos bloques/párrafos con `\n\n`.
+   - Elimina URLs crudas (`http://...` o `https://...`) para que el motor TTS no las deletree.
    - Normaliza espacios en blanco múltiples y caracteres Unicode problemáticos sin alterar tildes ni signos de puntuación.
 3. En `extractors/epub_extractor.py`, implementa `EpubExtractor` con `ebooklib` + `BeautifulSoup4` (`lxml`):
    - Extrae título, autor e idioma desde los metadatos Dublin Core del EPUB (con valores por defecto seguros si faltan).

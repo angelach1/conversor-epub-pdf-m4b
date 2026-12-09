@@ -7,14 +7,13 @@ from typing import Any
 from urllib.parse import unquote
 
 import ebooklib
-from bs4 import BeautifulSoup
 from ebooklib import epub
 from PIL import Image
 
 from book2m4b.core.exceptions import ExtractionError
 from book2m4b.core.models import Book, BookMetadata, Chapter
 from book2m4b.extractors.base import BaseExtractor
-from book2m4b.extractors.text_cleaner import clean_html_to_text, normalize_text
+from book2m4b.extractors.text_cleaner import clean_html_to_text, normalize_text, parse_markup
 
 # Longitud mínima de texto útil para considerar un documento del spine como capítulo válido
 _MIN_CHAPTER_CHARS = 30
@@ -142,11 +141,11 @@ def _lookup_toc_title(item_name: str, toc_map: dict[str, str]) -> str | None:
 
 def _extract_heading_title(html_content: str | bytes) -> str | None:
     """Extrae el primer encabezado <h1> o <h2> del documento XHTML."""
-    soup = BeautifulSoup(html_content, "lxml")
+    soup = parse_markup(html_content)
     for tag in ("h1", "h2"):
         heading = soup.find(tag)
         if heading is not None:
-            text = normalize_text(heading.get_text(separator=" "))
+            text = normalize_text(" ".join(heading.get_text(separator=" ").split()))
             if text:
                 return text
     return None
