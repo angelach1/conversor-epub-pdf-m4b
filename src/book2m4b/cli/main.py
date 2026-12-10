@@ -189,6 +189,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Genera únicamente un MP3 rápido de vista previa (~350 caracteres) y sale.",
     )
     parser.add_argument(
+        "--gui",
+        action="store_true",
+        help="Abre la interfaz gráfica de escritorio (CustomTkinter).",
+    )
+    parser.add_argument(
         "--keep-temp",
         action="store_true",
         help="Conserva la carpeta temporal de audio para depuración.",
@@ -204,8 +209,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.list_voices is not None:
         return _print_voices(args.list_voices)
 
-    if args.input_file is None:
-        parser.error("Debes indicar la ruta a un archivo .epub o .pdf, o usar --list-voices.")
+    if args.gui or args.input_file is None:
+        from book2m4b.gui import launch_gui
+
+        launch_gui()
+        return 0
 
     input_path = args.input_file.resolve()
     read_parentheses = not args.skip_parentheses

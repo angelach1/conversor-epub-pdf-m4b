@@ -4,9 +4,10 @@ import asyncio
 import hashlib
 import re
 import shutil
+import threading
 from pathlib import Path
 
-from book2m4b.core.exceptions import ExtractionError
+from book2m4b.core.exceptions import ConversionCancelledError, ExtractionError
 from book2m4b.core.models import Book, Chapter, ConversionConfig, ProgressCallback, ProgressEvent
 from book2m4b.extractors.factory import create_extractor
 from book2m4b.packaging.m4b_builder import build_m4b
@@ -156,11 +157,19 @@ class Book2M4BConverter:
         digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]
         return self.config.output_path.parent / f".book2m4b_temp_{digest}"
 
+    @staticmethod
+    def _check_cancelled(cancel_event: threading.Event | None) -> None:
+        """Lanza `ConversionCancelledError` si el usuario solicitó cancelar."""
+        if cancel_event is not None and cancel_event.is_set():
+            raise ConversionCancelledError("Conversión cancelada por el usuario.")
+
     async def convert_async(
         self,
         progress_callback: ProgressCallback | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> Path:
         """Ejecuta el pipeline completo de conversión de forma asíncrona."""
+        self._check_cancelled(cancel_event)
         ffmpeg_paths = locate_ffmpeg()
 
         self._emit(progress_callback, "extraction", 0, 1, "Extrayendo contenido y metadatos...")
@@ -169,6 +178,8 @@ class Book2M4BConverter:
             read_parentheses=self.config.read_parentheses,
             read_brackets=self.config.read_brackets,
         )
+        self._check_cancelled(cancel_event)
+
         selected_chapters = _select_chapters(extracted_book.chapters, self.config.selected_chapters)
         book = Book(metadata=extracted_book.metadata, chapters=selected_chapters)
 
@@ -193,8 +204,10 @@ class Book2M4BConverter:
                 chapters=book.chapters,
                 temp_dir=temp_dir,
                 progress_callback=progress_callback,
+                cancel_event=cancel_event,
             )
 
+            self._check_cancelled(cancel_event)
             self._emit(progress_callback, "packaging", 0, 1, "Empaquetando audiolibro M4B...")
             output_path = build_m4b(
                 book=book,
@@ -216,6 +229,15 @@ class Book2M4BConverter:
             if not self.config.keep_temp and temp_dir.exists():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
-    def convert(self, progress_callback: ProgressCallback | None = None) -> Path:
+    def convert(
+        self,
+        progress_callback: ProgressCallback | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> Path:
         """Ejecuta el pipeline completo de forma síncrona."""
-        return asyncio.run(self.convert_async(progress_callback=progress_callback))
+        return asyncio.run(
+            self.convert_async(
+                progress_callback=progress_callback,
+                cancel_event=cancel_event,
+            )
+        )

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "book2m4b"
-version = "0.2.0"
+version = "0.3.0"
 description = "Conversor de libros EPUB y PDF a audiolibros M4B con capítulos y portada."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,6 +15,7 @@ dependencies = [
     "lxml>=5.0.0",
     "Pillow>=10.0.0",
     "edge-tts>=6.1.0",
+    "customtkinter>=5.2.2",
     "rich>=13.7.0",
 ]
 
@@ -26,6 +27,9 @@ dev = [
 
 [project.scripts]
 book2m4b = "book2m4b.cli.main:main"
+
+[project.gui-scripts]
+book2m4b-gui = "book2m4b.gui.app:launch_gui"
 
 [tool.setuptools.packages.find]
 where = ["src"]

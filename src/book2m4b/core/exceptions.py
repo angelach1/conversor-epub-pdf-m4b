@@ -23,3 +23,7 @@ class TTSError(Book2M4BError):
 
 class PackagingError(Book2M4BError):
     """Se lanza cuando falla el empaquetado M4B o la ejecución de FFmpeg/FFprobe."""
+
+
+class ConversionCancelledError(Book2M4BError):
+    """Se lanza cuando el usuario cancela explícitamente una conversión en curso."""

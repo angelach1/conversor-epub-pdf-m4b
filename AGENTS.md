@@ -58,13 +58,17 @@ Actúa como un ingeniero de software senior especialista en Python para Windows.
 - **Pruebas automatizadas PDF**:
   - Fixture `tests/fixtures/create_sample_pdf.py`, pruebas unitarias `tests/test_pdf_extractor.py` y prueba End-to-End `tests/test_e2e_pdf_to_m4b.py`.
 
-#### Fase 3 — Interfaz gráfica de escritorio con CustomTkinter (PENDIENTE)
-- Paquete `src/book2m4b/gui/` reservado para la interfaz de escritorio en **CustomTkinter**, inspirada en las capturas de referencia de `design/`:
-  1. **Cargar**: selección de archivo `.epub` o `.pdf` y visualización de metadatos/portada mediante `Book2M4BConverter.extract_book(...)`.
-  2. **Capítulos**: tabla/lista interactiva con selección individual de capítulos (`selected_chapters`) y recuento de caracteres.
-  3. **Audio**: selector de idioma/acento y voz de `edge-tts`, control de velocidad (`rate`), checkboxes de `read_parentheses` / `read_brackets`, botón de vista previa (`Book2M4BConverter.generate_preview(...)`) y bitrate/formato de salida.
-  4. **Generar**: ejecución en segundo plano conectada a `ProgressCallback` mostrando progreso por capítulo y por fragmento (`chunk_current`/`chunk_total`), con soporte de cancelación limpia.
-  5. **Completar**: resumen final y acceso directo al archivo `.m4b` generado.
+#### Fase 3 — Interfaz gráfica de escritorio con CustomTkinter (COMPLETADA)
+- Paquete `src/book2m4b/gui/` implementado con **CustomTkinter** y **Pillow**, conectado al motor desacoplado `Book2M4BConverter` sin duplicar lógica:
+  - `gui/widgets.py`: componentes reutilizables (`BookMetadataCard` con portada `CTkImage` y placeholder elegante, `ChapterListPanel` scrollable con checkboxes y *Marcar/Desmarcar todos*, `AudioSettingsPanel` con filtro de acento/idioma, desplegable de voces Edge-TTS, slider de velocidad `-30%` a `+30%` en pasos de `5%`, checkboxes de paréntesis `( )` y corchetes `[ ]`, selector de bitrate `64k`/`96k`/`128k` y botón de vista previa, y `ProgressActionPanel` con barra de progreso, estado detallado `Cap. X/Y — fragmento A/B` y botones *Generar* / *Cancelar*).
+  - `gui/app.py`: ventana principal `Book2M4BApp(ctk.CTk)` en español con selector de tema Claro/Oscuro, operaciones pesadas en `threading.Thread` y actualizaciones visuales seguras mediante `self.after(0, ...)`:
+    - Carga asíncrona de voces (`edge_tts.list_voices()`) y extracción de libros `.epub` / `.pdf` (`Book2M4BConverter.extract_book`).
+    - Vista previa instantánea MP3 en carpeta temporal reproducida con `os.startfile`.
+    - Generación `.m4b` con diálogo de guardado (`<Titulo_del_libro>.m4b` sanitizado para Windows), cancelación cooperativa (`cancel_event` + `ConversionCancelledError`) y acceso directo a la carpeta de destino en el Explorador de Windows.
+  - `gui/__init__.py`: exporta `Book2M4BApp` y `launch_gui()`.
+- Punto de entrada gráfico `book2m4b-gui = "book2m4b.gui.app:launch_gui"` registrado bajo `[project.gui-scripts]` en `pyproject.toml`, y soporte en CLI (`python -m book2m4b --gui` o sin argumentos).
+- Cancelación cooperativa en `core/exceptions.py` (`ConversionCancelledError`), `tts/edge_engine.py` y `pipeline/converter.py` (`cancel_event: threading.Event | None = None`).
+- Pruebas automatizadas de GUI en `tests/test_gui_smoke.py`.
 
 ---
 
@@ -91,9 +95,11 @@ src/book2m4b/
 ├── pipeline/
 │   └── converter.py           # Book2M4BConverter: extract_book, generate_preview, convert / convert_async
 ├── cli/
-│   └── main.py                # Interfaz CLI con argparse y rich
+│   └── main.py                # Interfaz CLI con argparse, rich y lanzamiento --gui
 ├── gui/
-│   └── __init__.py            # Reservado para Fase 3 (CustomTkinter)
+│   ├── __init__.py            # Exporta Book2M4BApp y launch_gui
+│   ├── app.py                 # Ventana principal Book2M4BApp (CustomTkinter + hilos seguros)
+│   └── widgets.py             # Tarjeta de portada, lista de capítulos, ajustes y progreso
 └── utils/
     ├── ffmpeg_locator.py      # Localizador de ffmpeg/ffprobe en assets/bin/ o PATH
     └── logger.py              # Configuración de logging
@@ -105,6 +111,7 @@ tests/
 ├── test_chunker.py            # Pruebas unitarias del segmentador de texto
 ├── test_epub_extractor.py     # Pruebas unitarias de limpieza HTML y extractor EPUB
 ├── test_pdf_extractor.py      # Pruebas unitarias de limpieza PDF, delimitadores, PdfExtractor y selección
+├── test_gui_smoke.py          # Pruebas smoke de widgets, build_conversion_config, --gui y cancelación
 ├── test_e2e_epub_to_m4b.py    # Prueba End-to-End real EPUB -> M4B (ffprobe + mutagen)
 └── test_e2e_pdf_to_m4b.py     # Prueba End-to-End real PDF -> M4B, selección de capítulos y vista previa
 ```
@@ -114,6 +121,11 @@ tests/
 ```powershell
 # Ejecutar toda la batería de pruebas
 .\venv\Scripts\python.exe -m pytest -v
+
+# Abrir la interfaz gráfica de escritorio en Windows (cualquiera de las 3 opciones)
+.\venv\Scripts\book2m4b-gui.exe
+.\venv\Scripts\python.exe -m book2m4b --gui
+.\venv\Scripts\python.exe -m book2m4b
 
 # Inspeccionar capítulos de un EPUB o PDF
 .\venv\Scripts\python.exe -m book2m4b ruta\al\libro.pdf --list-chapters
