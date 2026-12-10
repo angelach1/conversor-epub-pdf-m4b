@@ -45,6 +45,9 @@ class ConversionConfig:
     bitrate: str = "64k"
     max_concurrency: int = 3
     keep_temp: bool = False
+    selected_chapters: list[int] | None = None
+    read_parentheses: bool = True
+    read_brackets: bool = False
 
 
 @dataclass(slots=True)
@@ -55,6 +58,8 @@ class ProgressEvent:
     current: int
     total: int
     message: str
+    chunk_current: int = 0
+    chunk_total: int = 0
 
 
 # Tipo de callback opcional para reportar progreso a CLI o GUI

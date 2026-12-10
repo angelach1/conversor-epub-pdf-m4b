@@ -16,5 +16,5 @@ def create_extractor(file_path: Path) -> BaseExtractor:
     if suffix == ".pdf":
         return PdfExtractor()
     raise UnsupportedFormatError(
-        f"Formato no soportado: '{suffix or '(sin extensión)'}'. Actualmente solo se soporta .epub."
+        f"Formato no soportado: '{suffix or '(sin extensión)'}'. Formatos soportados: .epub, .pdf."
     )

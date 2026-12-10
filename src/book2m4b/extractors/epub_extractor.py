@@ -154,7 +154,12 @@ def _extract_heading_title(html_content: str | bytes) -> str | None:
 class EpubExtractor(BaseExtractor):
     """Extractor completo para archivos EPUB."""
 
-    def extract(self, file_path: Path) -> Book:
+    def extract(
+        self,
+        file_path: Path,
+        read_parentheses: bool = True,
+        read_brackets: bool = False,
+    ) -> Book:
         """Lee un archivo EPUB y devuelve su modelo `Book` con metadatos y capítulos."""
         if not file_path.is_file():
             raise ExtractionError(f"El archivo EPUB no existe: {file_path}")
@@ -188,7 +193,11 @@ class EpubExtractor(BaseExtractor):
                 continue
 
             raw_content = item.get_content()
-            cleaned_text = clean_html_to_text(raw_content)
+            cleaned_text = clean_html_to_text(
+                raw_content,
+                read_parentheses=read_parentheses,
+                read_brackets=read_brackets,
+            )
             if len(cleaned_text) < _MIN_CHAPTER_CHARS:
                 continue
 

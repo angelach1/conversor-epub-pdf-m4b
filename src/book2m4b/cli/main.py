@@ -54,24 +54,88 @@ def _print_voices(prefix_filter: str) -> int:
     return 0
 
 
+def _print_chapters(
+    input_path: Path,
+    read_parentheses: bool,
+    read_brackets: bool,
+) -> int:
+    """Extrae y muestra en una tabla los capítulos detectados sin iniciar la conversión."""
+    try:
+        book = Book2M4BConverter.extract_book(
+            input_path,
+            read_parentheses=read_parentheses,
+            read_brackets=read_brackets,
+        )
+    except Book2M4BError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        return 1
+
+    table = Table(
+        title=f"Capítulos detectados en '{book.metadata.title}' ({len(book.chapters)})"
+    )
+    table.add_column("#", style="cyan", justify="right", no_wrap=True)
+    table.add_column("Título", style="white")
+    table.add_column("Caracteres", style="green", justify="right", no_wrap=True)
+
+    for chapter in book.chapters:
+        table.add_row(str(chapter.index), chapter.title, f"{len(chapter.text):,}")
+
+    console.print(table)
+    return 0
+
+
+def _parse_chapters_arg(raw_value: str) -> list[int]:
+    """Parsea una lista de capítulos separada por comas (admite rangos como 2-4)."""
+    selected: list[int] = []
+    for part in raw_value.split(","):
+        token = part.strip()
+        if not token:
+            raise ValueError(f"Especificación de capítulos inválida: '{raw_value}'.")
+        if "-" in token:
+            bounds = token.split("-", 1)
+            try:
+                start = int(bounds[0].strip())
+                end = int(bounds[1].strip())
+            except ValueError as exc:
+                raise ValueError(f"Rango de capítulos inválido: '{token}'.") from exc
+            if start < 1 or end < start:
+                raise ValueError(f"Rango de capítulos inválido: '{token}'.")
+            selected.extend(range(start, end + 1))
+        else:
+            try:
+                index = int(token)
+            except ValueError as exc:
+                raise ValueError(f"Número de capítulo inválido: '{token}'.") from exc
+            if index < 1:
+                raise ValueError(f"El índice de capítulo debe ser >= 1: '{token}'.")
+            selected.append(index)
+
+    if not selected:
+        raise ValueError("Debes indicar al menos un capítulo válido.")
+    return selected
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construye el parser de argumentos CLI."""
     parser = argparse.ArgumentParser(
         prog="book2m4b",
-        description="Convierte libros EPUB a audiolibros M4B con capítulos y portada.",
+        description="Convierte libros EPUB y PDF a audiolibros M4B con capítulos y portada.",
     )
     parser.add_argument(
         "input_file",
         nargs="?",
         type=Path,
-        help="Ruta al archivo .epub de entrada.",
+        help="Ruta al archivo .epub o .pdf de entrada.",
     )
     parser.add_argument(
         "-o",
         "--output",
         type=Path,
         default=None,
-        help="Ruta del archivo .m4b de salida (por defecto mismo nombre con extensión .m4b).",
+        help=(
+            "Ruta del archivo de salida (.m4b, o .mp3 si se usa --preview; "
+            "por defecto mismo nombre del archivo de entrada)."
+        ),
     )
     parser.add_argument(
         "-v",
@@ -98,6 +162,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Lista las voces disponibles de edge-tts (ej. --list-voices es-).",
     )
     parser.add_argument(
+        "--list-chapters",
+        action="store_true",
+        help="Muestra los capítulos detectados en el libro y sale sin convertir.",
+    )
+    parser.add_argument(
+        "--chapters",
+        type=str,
+        default=None,
+        metavar="LISTA",
+        help="Lista de capítulos a incluir separada por comas (ej. --chapters 3 o --chapters 2,3,4).",
+    )
+    parser.add_argument(
+        "--skip-parentheses",
+        action="store_true",
+        help="Omite el texto contenido entre paréntesis ( ).",
+    )
+    parser.add_argument(
+        "--read-brackets",
+        action="store_true",
+        help="Lee el texto contenido entre corchetes [ ] (por defecto se omite).",
+    )
+    parser.add_argument(
+        "--preview",
+        action="store_true",
+        help="Genera únicamente un MP3 rápido de vista previa (~350 caracteres) y sale.",
+    )
+    parser.add_argument(
         "--keep-temp",
         action="store_true",
         help="Conserva la carpeta temporal de audio para depuración.",
@@ -114,9 +205,55 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _print_voices(args.list_voices)
 
     if args.input_file is None:
-        parser.error("Debes indicar la ruta a un archivo .epub o usar --list-voices.")
+        parser.error("Debes indicar la ruta a un archivo .epub o .pdf, o usar --list-voices.")
 
     input_path = args.input_file.resolve()
+    read_parentheses = not args.skip_parentheses
+    read_brackets = args.read_brackets
+
+    if args.list_chapters:
+        return _print_chapters(
+            input_path=input_path,
+            read_parentheses=read_parentheses,
+            read_brackets=read_brackets,
+        )
+
+    selected_chapters: list[int] | None = None
+    if args.chapters is not None:
+        try:
+            selected_chapters = _parse_chapters_arg(args.chapters)
+        except ValueError as exc:
+            parser.error(str(exc))
+
+    if args.preview:
+        preview_output = (
+            args.output.resolve()
+            if args.output is not None
+            else input_path.with_name(f"{input_path.stem}_preview.mp3")
+        )
+        config = ConversionConfig(
+            input_path=input_path,
+            output_path=preview_output,
+            voice=args.voice,
+            rate=args.rate,
+            bitrate=args.bitrate,
+            keep_temp=args.keep_temp,
+            selected_chapters=selected_chapters,
+            read_parentheses=read_parentheses,
+            read_brackets=read_brackets,
+        )
+        console.print(
+            f"[bold cyan]Book2M4B[/bold cyan] -> Generando vista previa de [white]{input_path.name}[/white]"
+        )
+        try:
+            result_path = Book2M4BConverter.generate_preview(config, preview_output)
+        except Book2M4BError as exc:
+            console.print(f"\n[bold red]Error:[/bold red] {exc}")
+            return 1
+
+        console.print(f"\n[bold green]Vista previa generada:[/bold green] {result_path}")
+        return 0
+
     output_path = (
         args.output.resolve() if args.output is not None else input_path.with_suffix(".m4b")
     )
@@ -128,6 +265,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         rate=args.rate,
         bitrate=args.bitrate,
         keep_temp=args.keep_temp,
+        selected_chapters=selected_chapters,
+        read_parentheses=read_parentheses,
+        read_brackets=read_brackets,
     )
 
     console.print(f"[bold cyan]Book2M4B[/bold cyan] -> Convirtiendo [white]{input_path.name}[/white]")
@@ -143,11 +283,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         def on_progress(event: ProgressEvent) -> None:
             total = max(1, event.total)
+            chunk_suffix = ""
+            if event.chunk_total > 0 and f"({event.chunk_current}/{event.chunk_total})" not in event.message and f"fragmento {event.chunk_current}/{event.chunk_total}" not in event.message:
+                chunk_suffix = f" [{event.chunk_current}/{event.chunk_total}]"
             progress.update(
                 task_id,
                 total=total,
                 completed=event.current,
-                description=f"[{event.stage}] {event.message}",
+                description=f"[{event.stage}] {event.message}{chunk_suffix}",
             )
 
         try:

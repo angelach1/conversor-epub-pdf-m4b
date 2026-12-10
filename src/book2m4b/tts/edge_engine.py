@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+from typing import Awaitable, Callable
 
 import edge_tts
 
@@ -12,6 +13,9 @@ from book2m4b.tts.chunker import chunk_text
 from book2m4b.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# Callback interno para notificar el avance de cada fragmento sintetizado en un capítulo
+_ChunkProgressCallback = Callable[[int, int], Awaitable[None]]
 
 
 class EdgeTTSEngine:
@@ -34,11 +38,13 @@ class EdgeTTSEngine:
         text: str,
         output_path: Path,
         semaphore: asyncio.Semaphore,
+        overwrite: bool = False,
     ) -> Path:
         """Sintetiza un fragmento de texto a MP3 con semáforo y backoff exponencial."""
-        if output_path.is_file() and output_path.stat().st_size > 0:
+        if not overwrite and output_path.is_file() and output_path.stat().st_size > 0:
             return output_path
 
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         last_error: Exception | None = None
         for attempt in range(1, self.max_retries + 1):
             try:
@@ -76,33 +82,65 @@ class EdgeTTSEngine:
             f"{last_error}"
         ) from last_error
 
+    async def synthesize_text(self, text: str, output_path: Path) -> Path:
+        """Sintetiza un texto breve directamente a un archivo MP3 (usado para vista previa)."""
+        cleaned = text.strip()
+        if not cleaned:
+            raise TTSError("No hay texto disponible para generar la vista previa.")
+
+        semaphore = asyncio.Semaphore(1)
+        return await self._synthesize_chunk(
+            text=cleaned,
+            output_path=output_path,
+            semaphore=semaphore,
+            overwrite=True,
+        )
+
     async def _synthesize_chapter(
         self,
         chapter: Chapter,
         temp_dir: Path,
         semaphore: asyncio.Semaphore,
-    ) -> Path:
-        """Sintetiza todos los fragmentos de un capítulo y genera `chapter_XXXX.mp3`."""
+        on_chunk_done: _ChunkProgressCallback | None = None,
+    ) -> tuple[Path, int]:
+        """Sintetiza todos los fragmentos de un capítulo y genera `chapter_XXXX.mp3`.
+
+        Returns:
+            Tupla `(ruta_mp3_capitulo, total_fragmentos)`.
+        """
         chapter_mp3 = temp_dir / f"chapter_{chapter.index:04d}.mp3"
-
-        # Reutilizar si ya existe un archivo válido para soportar reanudación
-        if chapter_mp3.is_file() and chapter_mp3.stat().st_size > 0:
-            return chapter_mp3
-
         chunks = chunk_text(chapter.text, max_chars=self.max_chunk_chars)
         if not chunks:
             raise TTSError(f"El capítulo {chapter.index} ('{chapter.title}') no tiene texto.")
 
-        if len(chunks) == 1:
+        chunk_total = len(chunks)
+
+        # Reutilizar si ya existe un archivo válido para soportar reanudación
+        if chapter_mp3.is_file() and chapter_mp3.stat().st_size > 0:
+            return chapter_mp3, chunk_total
+
+        if chunk_total == 1:
             await self._synthesize_chunk(chunks[0], chapter_mp3, semaphore)
-            return chapter_mp3
+            return chapter_mp3, 1
 
         chunk_paths: list[Path] = []
+        chunk_completed = 0
+        chunk_lock = asyncio.Lock()
+
+        async def _run_chunk(idx: int, chunk_str: str, target_path: Path) -> None:
+            nonlocal chunk_completed
+            await self._synthesize_chunk(chunk_str, target_path, semaphore)
+            async with chunk_lock:
+                chunk_completed += 1
+                # Emitir progreso intermedio por fragmento; el último se reporta al terminar el capítulo
+                if on_chunk_done is not None and chunk_completed < chunk_total:
+                    await on_chunk_done(chunk_completed, chunk_total)
+
         tasks = []
         for idx, chunk in enumerate(chunks, start=1):
             chunk_path = temp_dir / f"chapter_{chapter.index:04d}_part_{idx:04d}.mp3"
             chunk_paths.append(chunk_path)
-            tasks.append(self._synthesize_chunk(chunk, chunk_path, semaphore))
+            tasks.append(_run_chunk(idx, chunk, chunk_path))
 
         await asyncio.gather(*tasks)
 
@@ -120,7 +158,7 @@ class EdgeTTSEngine:
                 chunk_path.unlink(missing_ok=True)
             list_path.unlink(missing_ok=True)
 
-        return chapter_mp3
+        return chapter_mp3, chunk_total
 
     async def synthesize_chapters(
         self,
@@ -138,7 +176,30 @@ class EdgeTTSEngine:
 
         async def _run_one(pos: int, chapter: Chapter) -> None:
             nonlocal completed
-            audio_path = await self._synthesize_chapter(chapter, temp_dir, semaphore)
+
+            async def _on_chunk_progress(chunk_current: int, chunk_total: int) -> None:
+                async with lock:
+                    if progress_callback is not None:
+                        progress_callback(
+                            ProgressEvent(
+                                stage="tts",
+                                current=completed,
+                                total=total,
+                                message=(
+                                    f"Capítulo {chapter.index}/{total}: {chapter.title} "
+                                    f"(fragmento {chunk_current}/{chunk_total})"
+                                ),
+                                chunk_current=chunk_current,
+                                chunk_total=chunk_total,
+                            )
+                        )
+
+            audio_path, chunk_total = await self._synthesize_chapter(
+                chapter=chapter,
+                temp_dir=temp_dir,
+                semaphore=semaphore,
+                on_chunk_done=_on_chunk_progress,
+            )
             results[pos] = audio_path
             async with lock:
                 completed += 1
@@ -148,7 +209,12 @@ class EdgeTTSEngine:
                             stage="tts",
                             current=completed,
                             total=total,
-                            message=f"Capítulo {chapter.index}/{total}: {chapter.title}",
+                            message=(
+                                f"Capítulo {chapter.index}/{total}: {chapter.title} "
+                                f"(fragmento {chunk_total}/{chunk_total})"
+                            ),
+                            chunk_current=chunk_total,
+                            chunk_total=chunk_total,
                         )
                     )
 

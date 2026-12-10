@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "book2m4b"
-version = "0.1.0"
-description = "Conversor de libros EPUB a audiolibros M4B con capítulos y portada."
+version = "0.2.0"
+description = "Conversor de libros EPUB y PDF a audiolibros M4B con capítulos y portada."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "ebooklib>=0.18",
+    "PyMuPDF>=1.24.0",
     "beautifulsoup4>=4.12.0",
     "lxml>=5.0.0",
     "Pillow>=10.0.0",
