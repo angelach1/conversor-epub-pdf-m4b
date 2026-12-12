@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "book2m4b"
-version = "0.4.0"
+version = "0.5.0"
 description = "Conversor de libros EPUB y PDF a audiolibros M4B con capítulos y portada."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -22,6 +22,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+voice-clone = [
+    "chatterbox-tts>=0.1.2",
+    "torchaudio",
+]
 dev = [
     "mutagen>=1.47.0",
     "pytest>=8.0.0",

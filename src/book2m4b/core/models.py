@@ -35,7 +35,10 @@ class Book:
 
 @dataclass(slots=True)
 class ConversionConfig:
-    """Configuración para el pipeline de conversión de libro a M4B."""
+    """Configuración para el pipeline de conversión de libro a M4B.
+
+    Motores TTS soportados en `engine`: `'edge'`, `'kokoro'` y `'chatterbox'`.
+    """
 
     input_path: Path
     output_path: Path
@@ -49,6 +52,9 @@ class ConversionConfig:
     read_parentheses: bool = True
     read_brackets: bool = False
     engine: str = "edge"
+    voice_sample_path: Path | None = None
+    clone_language: str = "es"
+    clone_exaggeration: float = 0.5
 
 
 @dataclass(slots=True)

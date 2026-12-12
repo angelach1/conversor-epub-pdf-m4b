@@ -126,22 +126,53 @@ def concat_mp3_copy(
     return output_path
 
 
+def normalize_voice_sample(
+    input_path: Path,
+    output_wav: Path,
+    sample_rate: int = 24000,
+    ffmpeg_path: Path | None = None,
+) -> Path:
+    """Convierte una muestra de voz (`.wav`, `.mp3`, `.m4a`, etc.) a WAV mono PCM 24 kHz."""
+    if not input_path.is_file() or input_path.stat().st_size == 0:
+        raise PackagingError(f"La muestra de voz no existe o está vacía: {input_path}")
+
+    output_wav.parent.mkdir(parents=True, exist_ok=True)
+    run_ffmpeg(
+        [
+            "-y",
+            "-i",
+            str(input_path),
+            "-ac",
+            "1",
+            "-ar",
+            str(sample_rate),
+            "-c:a",
+            "pcm_s16le",
+            str(output_wav),
+        ],
+        ffmpeg_path=ffmpeg_path,
+    )
+    return output_wav
+
+
 def convert_wav_to_mp3(
     wav_path: Path,
     mp3_path: Path,
     bitrate: str = "128k",
     ffmpeg_path: Path | None = None,
+    speed: float = 1.0,
 ) -> Path:
-    """Convierte un archivo WAV a MP3 usando libmp3lame mediante FFmpeg."""
+    """Convierte un archivo WAV a MP3 usando libmp3lame mediante FFmpeg (con atempo opcional)."""
     if not wav_path.is_file():
         raise PackagingError(f"No existe el archivo WAV de entrada: {wav_path}")
 
     mp3_path.parent.mkdir(parents=True, exist_ok=True)
-    run_ffmpeg(
+    args: list[str] = ["-y", "-i", str(wav_path)]
+    if abs(speed - 1.0) > 1e-3:
+        clamped = max(0.5, min(2.0, speed))
+        args.extend(["-filter:a", f"atempo={clamped:.3f}"])
+    args.extend(
         [
-            "-y",
-            "-i",
-            str(wav_path),
             "-c:a",
             "libmp3lame",
             "-b:a",
@@ -151,7 +182,7 @@ def convert_wav_to_mp3(
             "-ac",
             "1",
             str(mp3_path),
-        ],
-        ffmpeg_path=ffmpeg_path,
+        ]
     )
+    run_ffmpeg(args, ffmpeg_path=ffmpeg_path)
     return mp3_path

@@ -8,9 +8,15 @@ from book2m4b.tts.kokoro_engine import (
     KOKORO_VOICES,
     KokoroTTSEngine,
 )
+from book2m4b.tts.voice_clone_engine import (
+    CLONE_LANGUAGES,
+    ChatterboxVoiceCloneEngine,
+)
 
 __all__ = [
     "BaseTTSEngine",
+    "CLONE_LANGUAGES",
+    "ChatterboxVoiceCloneEngine",
     "DEFAULT_KOKORO_VOICE",
     "EdgeTTSEngine",
     "KOKORO_VOICES",

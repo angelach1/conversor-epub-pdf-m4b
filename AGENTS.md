@@ -84,6 +84,20 @@ Actúa como un ingeniero de software senior especialista en Python para Windows.
   - `gui/widgets.py` y `gui/app.py`: selector **"Motor TTS"** (`Edge-TTS (Nube - Gratis)` vs `Kokoro TTS (Local - Offline)`) en `AudioSettingsPanel`, cambio dinámico de acentos y voces sin bloquear la UI, barra de progreso para descarga inicial de modelos (`stage="download"`) y propagación de `engine` tanto en vista previa como en generación M4B.
 - **Pruebas automatizadas**: `tests/test_kokoro_engine.py` y cobertura ampliada en `tests/test_gui_smoke.py`.
 
+#### Fase 5 — Clonación de Voz Local (`chatterbox-tts`) (COMPLETADA)
+- **Dependencias opcionales (`requirements-voice-clone.txt`, `pyproject.toml`)**:
+  - Archivo separado `requirements-voice-clone.txt` (`chatterbox-tts>=0.1.2` y `torchaudio`) y extra opcional `voice-clone` en `pyproject.toml`, manteniendo ligero el núcleo Edge/Kokoro.
+- **Modelos y utilidades (`core/models.py`, `packaging/ffmpeg_runner.py`)**:
+  - `ConversionConfig`: añade `voice_sample_path: Path | None = None`, `clone_language: str = "es"` y `clone_exaggeration: float = 0.5`, soportando `"edge"`, `"kokoro"` y `"chatterbox"`.
+  - `ffmpeg_runner.py`: añade `normalize_voice_sample(...)` (normaliza `.wav`, `.mp3`, `.m4a` a WAV mono PCM 24 kHz) y soporte opcional de `speed` (`atempo`) en `convert_wav_to_mp3(...)`.
+- **Motor de clonación (`tts/voice_clone_engine.py`, `tts/factory.py`)**:
+  - `ChatterboxVoiceCloneEngine(BaseTTSEngine)` con importación perezosa de `chatterbox` y `torch`, detección automática `cuda`/`cpu`, caché del modelo en memoria entre vistas previas y capítulos, segmentación óptima (`max_chars=450`), validación previa de la muestra de voz, caché de `chapter_XXXX.mp3` y cancelación cooperativa.
+  - `create_tts_engine(...)` y `pipeline/converter.py` actualizados para `"chatterbox"` (incluyendo `voice_sample_path`, `clone_language` y `clone_exaggeration` en la clave de carpeta temporal).
+- **Integración CLI y GUI**:
+  - `cli/main.py`: amplía `--engine {edge,kokoro,chatterbox}` y añade `--voice-sample`, `--clone-lang` y `--exaggeration`.
+  - `gui/widgets.py` y `gui/app.py`: añade `"Clonar mi voz (Chatterbox - Local)"` al selector de motor, mostrando dinámicamente el subpanel de muestra de voz (`.wav`/`.mp3`/`.m4a`), idioma y slider de expresividad (`0.25`–`1.0`), validando la muestra antes de iniciar vista previa o generación `.m4b`.
+- **Pruebas automatizadas**: `tests/test_voice_clone_engine.py` y cobertura ampliada en `tests/test_gui_smoke.py`.
+
 ---
 
 ### ARQUITECTURA ACTUAL DEL PROYECTO
@@ -100,14 +114,15 @@ src/book2m4b/
 │   ├── text_cleaner.py        # clean_html_to_text, clean_pdf_text, normalize_text
 │   └── factory.py             # create_extractor(.epub / .pdf)
 ├── tts/
-│   ├── __init__.py            # Re-exporta BaseTTSEngine, EdgeTTSEngine, KokoroTTSEngine y fábrica
+│   ├── __init__.py            # Re-exporta BaseTTSEngine, EdgeTTSEngine, KokoroTTSEngine, ChatterboxVoiceCloneEngine y fábrica
 │   ├── base_engine.py         # Clase abstracta BaseTTSEngine
-│   ├── chunker.py             # Segmentación respetando párrafos y oraciones (2800 Edge / 800 Kokoro)
+│   ├── chunker.py             # Segmentación respetando párrafos y oraciones (2800 Edge / 800 Kokoro / 450 Chatterbox)
 │   ├── edge_engine.py         # EdgeTTSEngine asíncrono con semáforo, reintentos y progreso por chunk
-│   ├── factory.py             # create_tts_engine(config) -> EdgeTTSEngine | KokoroTTSEngine
-│   └── kokoro_engine.py       # KokoroTTSEngine local offline (kokoro-onnx + descarga automática)
+│   ├── factory.py             # create_tts_engine(config) -> Edge | Kokoro | Chatterbox
+│   ├── kokoro_engine.py       # KokoroTTSEngine local offline (kokoro-onnx + descarga automática)
+│   └── voice_clone_engine.py  # ChatterboxVoiceCloneEngine local con lazy import, CUDA/CPU y normalización WAV
 ├── packaging/
-│   ├── ffmpeg_runner.py       # Ejecución segura de ffmpeg/ffprobe en Windows (CREATE_NO_WINDOW) y WAV->MP3
+│   ├── ffmpeg_runner.py       # FFmpeg/FFprobe en Windows (CREATE_NO_WINDOW), WAV->MP3 (atempo) y normalize_voice_sample
 │   ├── metadata_builder.py    # Generador ;FFMETADATA1 con tiempos exactos por capítulo
 │   └── m4b_builder.py         # Ensamblado final M4B (AAC + capítulos + portada attached_pic)
 ├── pipeline/
@@ -129,8 +144,9 @@ tests/
 ├── test_chunker.py            # Pruebas unitarias del segmentador de texto
 ├── test_epub_extractor.py     # Pruebas unitarias de limpieza HTML y extractor EPUB
 ├── test_pdf_extractor.py      # Pruebas unitarias de limpieza PDF, delimitadores, PdfExtractor y selección
-├── test_gui_smoke.py          # Pruebas smoke de widgets, cambio de motor, --gui y cancelación
+├── test_gui_smoke.py          # Pruebas smoke de widgets, cambio de motor, clonación, --gui y cancelación
 ├── test_kokoro_engine.py      # Pruebas unitarias e integración simulada de Kokoro TTS -> M4B
+├── test_voice_clone_engine.py # Pruebas unitarias e integración simulada de Chatterbox -> M4B
 ├── test_e2e_epub_to_m4b.py    # Prueba End-to-End real EPUB -> M4B (ffprobe + mutagen)
 └── test_e2e_pdf_to_m4b.py     # Prueba End-to-End real PDF -> M4B, selección de capítulos y vista previa
 ```
@@ -158,4 +174,7 @@ tests/
 # Listar voces locales de Kokoro TTS y convertir offline con Kokoro
 .\venv\Scripts\python.exe -m book2m4b --engine kokoro --list-voices
 .\venv\Scripts\python.exe -m book2m4b ruta\al\libro.pdf --engine kokoro -v ef_dora -o salida_kokoro.m4b
+
+# Clonar voz local con Chatterbox TTS a partir de una muestra (.wav / .mp3 / .m4a)
+.\venv\Scripts\python.exe -m book2m4b ruta\al\libro.pdf --engine chatterbox --voice-sample mi_voz.m4a --clone-lang es --exaggeration 0.5 -o salida_clonada.m4b
 ```

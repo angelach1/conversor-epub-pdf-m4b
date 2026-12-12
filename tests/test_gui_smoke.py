@@ -121,6 +121,27 @@ def test_gui_builds_conversion_config_from_controls(tmp_path: Path) -> None:
         assert restored_config.engine == "edge"
         assert restored_config.voice == "es-ES-ElviraNeural"
 
+        # Cambiar a Chatterbox (clonación de voz): exige muestra válida
+        app.audio_panel.set_engine("chatterbox")
+        with pytest.raises(ValueError, match="muestra de voz"):
+            app.build_conversion_config(output_path)
+
+        sample_file = tmp_path / "mi_muestra.wav"
+        sample_file.write_bytes(b"RIFFdata")
+        app.audio_panel.set_voice_sample_path(sample_file)
+        app.audio_panel.exaggeration_slider.set(0.75)
+        app.audio_panel._on_exaggeration_changed(0.75)
+
+        clone_config = app.build_conversion_config(output_path)
+        assert clone_config.engine == "chatterbox"
+        assert clone_config.voice_sample_path == sample_file
+        assert clone_config.clone_language == "es"
+        assert clone_config.clone_exaggeration == 0.75
+
+        # Volver a Edge oculta el panel de clonación y conserva el flujo normal
+        app.audio_panel.set_engine("edge")
+        assert app.build_conversion_config(output_path).engine == "edge"
+
         # Verificar actualización visual del panel de progreso con evento granular
         app.progress_panel.update_from_event(
             ProgressEvent(

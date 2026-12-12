@@ -1,0 +1,6 @@
+# Dependencias opcionales para clonación de voz local (Fase 5 — Chatterbox TTS)
+# Nota: requiere PyTorch. En Windows con Python 3.13 algunos subpaquetes de
+# chatterbox-tts pueden tener restricciones de versión; si surge conflicto,
+# usar un entorno Python 3.11 o instalar con --no-deps ajustando dependencias.
+chatterbox-tts>=0.1.2
+torchaudio

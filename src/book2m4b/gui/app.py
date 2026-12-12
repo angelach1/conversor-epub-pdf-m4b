@@ -220,6 +220,15 @@ class Book2M4BApp(ctk.CTk):
         if not selected_chapters:
             raise ValueError("Debes seleccionar al menos un capítulo.")
 
+        engine = self.audio_panel.get_engine()
+        voice_sample_path = self.audio_panel.get_voice_sample_path()
+        if engine == "chatterbox":
+            if voice_sample_path is None or not voice_sample_path.is_file():
+                raise ValueError(
+                    "Debes seleccionar un archivo de muestra de voz (.wav, .mp3 o .m4a) "
+                    "para usar el motor de clonación."
+                )
+
         return ConversionConfig(
             input_path=self._current_input_path,
             output_path=output_path,
@@ -229,7 +238,10 @@ class Book2M4BApp(ctk.CTk):
             selected_chapters=selected_chapters,
             read_parentheses=self.audio_panel.get_read_parentheses(),
             read_brackets=self.audio_panel.get_read_brackets(),
-            engine=self.audio_panel.get_engine(),
+            engine=engine,
+            voice_sample_path=voice_sample_path,
+            clone_language=self.audio_panel.get_clone_language(),
+            clone_exaggeration=self.audio_panel.get_clone_exaggeration(),
         )
 
     # ------------------------------------------------------------------
@@ -365,6 +377,13 @@ class Book2M4BApp(ctk.CTk):
     # ------------------------------------------------------------------
     def _on_generate(self) -> None:
         if not self._can_run_actions() or self._current_book is None:
+            return
+
+        # Validar requisitos previos (ej. muestra de voz si está activo Chatterbox) antes de pedir ruta
+        try:
+            self.build_conversion_config(Path("validacion.m4b"))
+        except ValueError as exc:
+            messagebox.showwarning("Selección incompleta", str(exc))
             return
 
         suggested_name = f"{sanitize_filename(self._current_book.metadata.title)}.m4b"

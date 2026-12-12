@@ -149,10 +149,17 @@ class Book2M4BConverter:
             if self.config.selected_chapters is not None
             else "all"
         )
+        sample_key = (
+            str(self.config.voice_sample_path.resolve())
+            if self.config.voice_sample_path is not None
+            else "none"
+        )
         key = (
             f"{self.config.input_path.resolve()}::{self.config.engine}::{self.config.voice}::"
             f"{self.config.rate}::{self.config.pitch}::{chapters_key}::"
-            f"p={int(self.config.read_parentheses)}::b={int(self.config.read_brackets)}"
+            f"p={int(self.config.read_parentheses)}::b={int(self.config.read_brackets)}::"
+            f"sample={sample_key}::lang={self.config.clone_language}::"
+            f"exag={self.config.clone_exaggeration:.2f}"
         )
         digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]
         return self.config.output_path.parent / f".book2m4b_temp_{digest}"

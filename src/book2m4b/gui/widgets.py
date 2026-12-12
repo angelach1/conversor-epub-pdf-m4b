@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import re
 import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog
 from typing import Callable
 
 import customtkinter as ctk
@@ -12,6 +14,7 @@ from PIL import Image, ImageDraw
 
 from book2m4b.core.models import BookMetadata, Chapter, ProgressEvent
 from book2m4b.tts.kokoro_engine import DEFAULT_KOKORO_VOICE, KOKORO_VOICES
+from book2m4b.tts.voice_clone_engine import CLONE_LANGUAGES
 
 # Paleta inspirada en las capturas de referencia (tonos cálidos en claro y pizarra en oscuro)
 PALETTE = {
@@ -66,6 +69,12 @@ BITRATE_OPTIONS: list[str] = ["64k", "96k", "128k"]
 ENGINE_OPTIONS: list[tuple[str, str]] = [
     ("Edge-TTS (Nube - Gratis)", "edge"),
     ("Kokoro TTS (Local - Offline)", "kokoro"),
+    ("Clonar mi voz (Chatterbox - Local)", "chatterbox"),
+]
+
+# Idiomas disponibles para clonación de voz con Chatterbox
+CLONE_LANGUAGE_OPTIONS: list[tuple[str, str]] = [
+    (label, code) for code, label in CLONE_LANGUAGES.items()
 ]
 
 # Opciones de idioma / acento para las voces locales de Kokoro
@@ -473,6 +482,8 @@ class AudioSettingsPanel(ctk.CTkFrame):
         self._engine_label_to_id: dict[str, str] = dict(ENGINE_OPTIONS)
         self._engine_id_to_label: dict[str, str] = {eid: lbl for lbl, eid in ENGINE_OPTIONS}
         self._accent_label_to_prefix: dict[str, str] = dict(ACCENT_OPTIONS)
+        self._clone_label_to_code: dict[str, str] = dict(CLONE_LANGUAGE_OPTIONS)
+        self._voice_sample_path: Path | None = None
 
         # Título del panel
         ctk.CTkLabel(
@@ -515,19 +526,23 @@ class AudioSettingsPanel(ctk.CTkFrame):
         )
         self.engine_menu.grid(row=3, column=0, padx=16, pady=(0, 10), sticky="ew")
 
-        # 1. Selector de idioma / acento
+        # 1 y 2. Contenedor estándar (acento + voz) para Edge-TTS y Kokoro TTS
+        self.standard_voice_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.standard_voice_frame.grid(row=4, column=0, padx=16, pady=(0, 12), sticky="ew")
+        self.standard_voice_frame.grid_columnconfigure(0, weight=1)
+
         ctk.CTkLabel(
-            self,
+            self.standard_voice_frame,
             text="ACENTO / IDIOMA",
             font=ctk.CTkFont(size=11, weight="bold"),
             text_color=PALETTE["text_muted"],
             anchor="w",
-        ).grid(row=4, column=0, padx=16, pady=(0, 4), sticky="ew")
+        ).grid(row=0, column=0, pady=(0, 4), sticky="ew")
 
         accent_labels = [label for label, _prefix in ACCENT_OPTIONS]
         self.accent_var = tk.StringVar(value=accent_labels[0])
         self.accent_menu = ctk.CTkOptionMenu(
-            self,
+            self.standard_voice_frame,
             variable=self.accent_var,
             values=accent_labels,
             command=self._on_accent_changed,
@@ -537,11 +552,10 @@ class AudioSettingsPanel(ctk.CTkFrame):
             text_color=PALETTE["text"],
             height=34,
         )
-        self.accent_menu.grid(row=5, column=0, padx=16, pady=(0, 10), sticky="ew")
+        self.accent_menu.grid(row=1, column=0, pady=(0, 10), sticky="ew")
 
-        # 2. Selector de voz
-        voice_header = ctk.CTkFrame(self, fg_color="transparent")
-        voice_header.grid(row=6, column=0, padx=16, pady=(0, 4), sticky="ew")
+        voice_header = ctk.CTkFrame(self.standard_voice_frame, fg_color="transparent")
+        voice_header.grid(row=2, column=0, pady=(0, 4), sticky="ew")
         voice_header.grid_columnconfigure(0, weight=1)
 
         self.voice_title_label = ctk.CTkLabel(
@@ -564,7 +578,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
 
         self.voice_var = tk.StringVar(value="")
         self.voice_menu = ctk.CTkOptionMenu(
-            self,
+            self.standard_voice_frame,
             variable=self.voice_var,
             values=["Cargando..."],
             fg_color=PALETTE["surface_alt"],
@@ -573,11 +587,111 @@ class AudioSettingsPanel(ctk.CTkFrame):
             text_color=PALETTE["text"],
             height=34,
         )
-        self.voice_menu.grid(row=7, column=0, padx=16, pady=(0, 12), sticky="ew")
+        self.voice_menu.grid(row=3, column=0, sticky="ew")
+
+        # Subpanel dinámico de clonación de voz (oculto por defecto hasta elegir Chatterbox)
+        self.clone_panel_frame = ctk.CTkFrame(
+            self,
+            fg_color=PALETTE["surface_alt"],
+            border_color=PALETTE["border"],
+            border_width=1,
+            corner_radius=8,
+        )
+        self.clone_panel_frame.grid(row=4, column=0, padx=16, pady=(0, 12), sticky="ew")
+        self.clone_panel_frame.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            self.clone_panel_frame,
+            text="MUESTRA DE VOZ PARA CLONACIÓN",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=PALETTE["text_muted"],
+            anchor="w",
+        ).grid(row=0, column=0, padx=12, pady=(10, 4), sticky="ew")
+
+        self.sample_button = ctk.CTkButton(
+            self.clone_panel_frame,
+            text="Seleccionar muestra de voz (.wav / .mp3 / .m4a)",
+            command=self._on_select_voice_sample,
+            fg_color=PALETTE["surface"],
+            hover_color=PALETTE["border"],
+            border_color=PALETTE["accent"],
+            border_width=1,
+            text_color=PALETTE["text"],
+            font=ctk.CTkFont(size=12, weight="bold"),
+            height=32,
+        )
+        self.sample_button.grid(row=1, column=0, padx=12, pady=(0, 4), sticky="ew")
+
+        self.sample_file_label = ctk.CTkLabel(
+            self.clone_panel_frame,
+            text="Ninguna muestra seleccionada",
+            font=ctk.CTkFont(size=11),
+            text_color=PALETTE["text_muted"],
+            anchor="w",
+        )
+        self.sample_file_label.grid(row=2, column=0, padx=12, pady=(0, 8), sticky="ew")
+
+        ctk.CTkLabel(
+            self.clone_panel_frame,
+            text="IDIOMA DE LECTURA",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=PALETTE["text_muted"],
+            anchor="w",
+        ).grid(row=3, column=0, padx=12, pady=(0, 4), sticky="ew")
+
+        clone_lang_labels = [label for label, _code in CLONE_LANGUAGE_OPTIONS]
+        self.clone_lang_var = tk.StringVar(value=clone_lang_labels[0])
+        self.clone_lang_menu = ctk.CTkOptionMenu(
+            self.clone_panel_frame,
+            variable=self.clone_lang_var,
+            values=clone_lang_labels,
+            fg_color=PALETTE["surface"],
+            button_color=PALETTE["accent"],
+            button_hover_color=PALETTE["accent_hover"],
+            text_color=PALETTE["text"],
+            height=32,
+        )
+        self.clone_lang_menu.grid(row=4, column=0, padx=12, pady=(0, 8), sticky="ew")
+
+        exag_header = ctk.CTkFrame(self.clone_panel_frame, fg_color="transparent")
+        exag_header.grid(row=5, column=0, padx=12, pady=(0, 2), sticky="ew")
+        exag_header.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            exag_header,
+            text="EXPRESIVIDAD",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=PALETTE["text_muted"],
+            anchor="w",
+        ).grid(row=0, column=0, sticky="w")
+
+        self.exaggeration_value_label = ctk.CTkLabel(
+            exag_header,
+            text="0.50",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=PALETTE["text"],
+            anchor="e",
+        )
+        self.exaggeration_value_label.grid(row=0, column=1, sticky="e")
+
+        self.exaggeration_slider = ctk.CTkSlider(
+            self.clone_panel_frame,
+            from_=0.25,
+            to=1.0,
+            number_of_steps=15,
+            command=self._on_exaggeration_changed,
+            progress_color=PALETTE["accent"],
+            button_color=PALETTE["accent"],
+            button_hover_color=PALETTE["accent_hover"],
+        )
+        self.exaggeration_slider.set(0.50)
+        self.exaggeration_slider.grid(row=6, column=0, padx=12, pady=(0, 10), sticky="ew")
+
+        self.clone_panel_frame.grid_remove()
 
         # 3. Slider de velocidad (-30% a +30% en pasos de 5%)
         rate_header = ctk.CTkFrame(self, fg_color="transparent")
-        rate_header.grid(row=8, column=0, padx=16, pady=(0, 4), sticky="ew")
+        rate_header.grid(row=5, column=0, padx=16, pady=(0, 4), sticky="ew")
         rate_header.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
@@ -608,10 +722,10 @@ class AudioSettingsPanel(ctk.CTkFrame):
             button_hover_color=PALETTE["accent_hover"],
         )
         self.rate_slider.set(0)
-        self.rate_slider.grid(row=9, column=0, padx=16, pady=(2, 2), sticky="ew")
+        self.rate_slider.grid(row=6, column=0, padx=16, pady=(2, 2), sticky="ew")
 
         rate_ticks = ctk.CTkFrame(self, fg_color="transparent")
-        rate_ticks.grid(row=10, column=0, padx=16, pady=(0, 12), sticky="ew")
+        rate_ticks.grid(row=7, column=0, padx=16, pady=(0, 12), sticky="ew")
         rate_ticks.grid_columnconfigure((0, 1, 2), weight=1)
         ctk.CTkLabel(
             rate_ticks, text="-30%", font=ctk.CTkFont(size=10), text_color=PALETTE["text_muted"]
@@ -631,7 +745,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
             border_width=1,
             corner_radius=8,
         )
-        delimiters_box.grid(row=11, column=0, padx=16, pady=(0, 12), sticky="ew")
+        delimiters_box.grid(row=8, column=0, padx=16, pady=(0, 12), sticky="ew")
         delimiters_box.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
@@ -690,7 +804,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
             font=ctk.CTkFont(size=11, weight="bold"),
             text_color=PALETTE["text_muted"],
             anchor="w",
-        ).grid(row=12, column=0, padx=16, pady=(0, 6), sticky="ew")
+        ).grid(row=9, column=0, padx=16, pady=(0, 6), sticky="ew")
 
         self.bitrate_var = tk.StringVar(value="64k")
         self.bitrate_selector = ctk.CTkSegmentedButton(
@@ -704,7 +818,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
             text_color=PALETTE["text"],
             height=32,
         )
-        self.bitrate_selector.grid(row=13, column=0, padx=16, pady=(0, 12), sticky="ew")
+        self.bitrate_selector.grid(row=10, column=0, padx=16, pady=(0, 12), sticky="ew")
 
         # 6. Vista previa rápida
         preview_box = ctk.CTkFrame(
@@ -714,7 +828,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
             border_width=1,
             corner_radius=8,
         )
-        preview_box.grid(row=14, column=0, padx=16, pady=(0, 16), sticky="ew")
+        preview_box.grid(row=11, column=0, padx=16, pady=(0, 16), sticky="ew")
         preview_box.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
@@ -747,8 +861,32 @@ class AudioSettingsPanel(ctk.CTkFrame):
     def _on_rate_changed(self, value: float) -> None:
         self.rate_value_label.configure(text=describe_rate(int(round(value))))
 
+    def _on_exaggeration_changed(self, value: float) -> None:
+        self.exaggeration_value_label.configure(text=f"{float(value):.2f}")
+
+    def _on_select_voice_sample(self) -> None:
+        selected = filedialog.askopenfilename(
+            title="Seleccionar muestra de voz (.wav / .mp3 / .m4a)",
+            filetypes=[
+                ("Archivos de audio (*.wav, *.mp3, *.m4a)", "*.wav *.mp3 *.m4a"),
+                ("WAV (*.wav)", "*.wav"),
+                ("MP3 (*.mp3)", "*.mp3"),
+                ("M4A (*.m4a)", "*.m4a"),
+                ("Todos los archivos", "*.*"),
+            ],
+        )
+        if selected:
+            self.set_voice_sample_path(Path(selected))
+
     def _on_engine_changed(self, _choice: str) -> None:
         engine = self.get_engine()
+        if engine == "chatterbox":
+            self.standard_voice_frame.grid_remove()
+            self.clone_panel_frame.grid()
+            return
+
+        self.clone_panel_frame.grid_remove()
+        self.standard_voice_frame.grid()
         if engine == "kokoro":
             self._accent_label_to_prefix = dict(KOKORO_ACCENT_OPTIONS)
             accent_labels = [label for label, _prefix in KOKORO_ACCENT_OPTIONS]
@@ -864,7 +1002,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
         self.voice_status_label.configure(text=f"Offline ({len(labels)} voces)")
 
     def get_engine(self) -> str:
-        """Devuelve el identificador del motor seleccionado (`'edge'` o `'kokoro'`)."""
+        """Devuelve el identificador del motor seleccionado (`'edge'`, `'kokoro'` o `'chatterbox'`)."""
         return self._engine_label_to_id.get(self.engine_var.get(), "edge")
 
     def set_engine(self, engine_id: str) -> None:
@@ -874,6 +1012,26 @@ class AudioSettingsPanel(ctk.CTkFrame):
             raise ValueError(f"Motor TTS desconocido: '{engine_id}'")
         self.engine_var.set(target_label)
         self._on_engine_changed(target_label)
+
+    def get_voice_sample_path(self) -> Path | None:
+        """Devuelve la ruta de la muestra de voz seleccionada para clonación."""
+        return self._voice_sample_path
+
+    def set_voice_sample_path(self, path: Path | None) -> None:
+        """Asigna la ruta de la muestra de voz y actualiza la etiqueta informativa."""
+        self._voice_sample_path = path
+        if path is None:
+            self.sample_file_label.configure(text="Ninguna muestra seleccionada")
+        else:
+            self.sample_file_label.configure(text=f"Muestra: {path.name}")
+
+    def get_clone_language(self) -> str:
+        """Devuelve el código de idioma seleccionado para Chatterbox (`'es'`, `'en'`, etc.)."""
+        return self._clone_label_to_code.get(self.clone_lang_var.get(), "es")
+
+    def get_clone_exaggeration(self) -> float:
+        """Devuelve el valor actual del deslizador de expresividad (`0.25` a `1.0`)."""
+        return round(float(self.exaggeration_slider.get()), 2)
 
     def get_voice(self) -> str:
         """Devuelve el identificador de la voz seleccionada para el motor actual."""
@@ -907,6 +1065,9 @@ class AudioSettingsPanel(ctk.CTkFrame):
         self.engine_menu.configure(state=state)
         self.accent_menu.configure(state=state)
         self.voice_menu.configure(state=state)
+        self.sample_button.configure(state=state)
+        self.clone_lang_menu.configure(state=state)
+        self.exaggeration_slider.configure(state=state)
         self.rate_slider.configure(state=state)
         self.parentheses_cb.configure(state=state)
         self.brackets_cb.configure(state=state)

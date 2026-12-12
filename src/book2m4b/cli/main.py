@@ -56,6 +56,12 @@ def _filter_kokoro_voices(prefix_filter: str) -> list[dict[str, str]]:
 
 def _print_voices(prefix_filter: str, engine: str = "edge") -> int:
     """Muestra en una tabla Rich las voces disponibles para el motor elegido."""
+    if engine == "chatterbox":
+        console.print(
+            "[cyan]El motor Chatterbox clona una muestra de voz propia (.wav, .mp3, .m4a) "
+            "mediante --voice-sample ruta\\a\\tu_voz.wav.[/cyan]"
+        )
+        return 0
     if engine == "kokoro":
         voices = _filter_kokoro_voices(prefix_filter)
         title_prefix = "Voces locales Kokoro TTS"
@@ -170,9 +176,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--engine",
-        choices=["edge", "kokoro"],
+        choices=["edge", "kokoro", "chatterbox"],
         default="edge",
-        help="Motor de síntesis de voz a utilizar: 'edge' (nube) o 'kokoro' (local offline).",
+        help=(
+            "Motor de síntesis de voz: 'edge' (nube), 'kokoro' (local offline) "
+            "o 'chatterbox' (clonación de voz local)."
+        ),
     )
     parser.add_argument(
         "-v",
@@ -182,6 +191,23 @@ def build_parser() -> argparse.ArgumentParser:
             "Voz a utilizar (por defecto: es-ES-AlvaroNeural para edge, "
             "ef_dora para kokoro)."
         ),
+    )
+    parser.add_argument(
+        "--voice-sample",
+        type=Path,
+        default=None,
+        help="Ruta al audio de muestra de voz (.wav, .mp3 o .m4a) para --engine chatterbox.",
+    )
+    parser.add_argument(
+        "--clone-lang",
+        default="es",
+        help="Idioma de lectura para --engine chatterbox (por defecto: es).",
+    )
+    parser.add_argument(
+        "--exaggeration",
+        type=float,
+        default=0.5,
+        help="Nivel de expresividad para --engine chatterbox entre 0.25 y 1.0 (por defecto: 0.5).",
     )
     parser.add_argument(
         "--rate",
@@ -261,6 +287,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     selected_voice = args.voice or (
         DEFAULT_KOKORO_VOICE if args.engine == "kokoro" else "es-ES-AlvaroNeural"
     )
+    voice_sample_path = args.voice_sample.resolve() if args.voice_sample is not None else None
 
     if args.list_chapters:
         return _print_chapters(
@@ -293,6 +320,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             read_parentheses=read_parentheses,
             read_brackets=read_brackets,
             engine=args.engine,
+            voice_sample_path=voice_sample_path,
+            clone_language=args.clone_lang,
+            clone_exaggeration=args.exaggeration,
         )
         console.print(
             f"[bold cyan]Book2M4B[/bold cyan] -> Generando vista previa de [white]{input_path.name}[/white]"
@@ -321,6 +351,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         read_parentheses=read_parentheses,
         read_brackets=read_brackets,
         engine=args.engine,
+        voice_sample_path=voice_sample_path,
+        clone_language=args.clone_lang,
+        clone_exaggeration=args.exaggeration,
     )
 
     console.print(f"[bold cyan]Book2M4B[/bold cyan] -> Convirtiendo [white]{input_path.name}[/white]")
