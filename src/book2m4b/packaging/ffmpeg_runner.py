@@ -124,3 +124,34 @@ def concat_mp3_copy(
         ffmpeg_path=ffmpeg_path,
     )
     return output_path
+
+
+def convert_wav_to_mp3(
+    wav_path: Path,
+    mp3_path: Path,
+    bitrate: str = "128k",
+    ffmpeg_path: Path | None = None,
+) -> Path:
+    """Convierte un archivo WAV a MP3 usando libmp3lame mediante FFmpeg."""
+    if not wav_path.is_file():
+        raise PackagingError(f"No existe el archivo WAV de entrada: {wav_path}")
+
+    mp3_path.parent.mkdir(parents=True, exist_ok=True)
+    run_ffmpeg(
+        [
+            "-y",
+            "-i",
+            str(wav_path),
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            bitrate,
+            "-ar",
+            "44100",
+            "-ac",
+            "1",
+            str(mp3_path),
+        ],
+        ffmpeg_path=ffmpeg_path,
+    )
+    return mp3_path

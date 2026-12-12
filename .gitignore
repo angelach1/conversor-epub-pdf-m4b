@@ -227,4 +227,5 @@ __marimo__/
 *.mp3
 book2m4b_temp_*/
 assets/bin/*.exe
+assets/models/
 

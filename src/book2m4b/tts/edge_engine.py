@@ -10,6 +10,7 @@ import edge_tts
 from book2m4b.core.exceptions import ConversionCancelledError, TTSError
 from book2m4b.core.models import Chapter, ConversionConfig, ProgressCallback, ProgressEvent
 from book2m4b.packaging.ffmpeg_runner import concat_mp3_copy
+from book2m4b.tts.base_engine import BaseTTSEngine
 from book2m4b.tts.chunker import chunk_text
 from book2m4b.utils.logger import get_logger
 
@@ -25,7 +26,7 @@ def _check_cancelled(cancel_event: threading.Event | None) -> None:
         raise ConversionCancelledError("Conversión cancelada por el usuario.")
 
 
-class EdgeTTSEngine:
+class EdgeTTSEngine(BaseTTSEngine):
     """Genera archivos MP3 por capítulo usando `edge_tts.Communicate` con reintentos."""
 
     def __init__(
@@ -35,10 +36,9 @@ class EdgeTTSEngine:
         max_chunk_chars: int = 2800,
         ffmpeg_path: Path | None = None,
     ) -> None:
-        self.config = config
+        super().__init__(config=config, ffmpeg_path=ffmpeg_path)
         self.max_retries = max(1, max_retries)
         self.max_chunk_chars = max_chunk_chars
-        self.ffmpeg_path = ffmpeg_path
 
     async def _synthesize_chunk(
         self,

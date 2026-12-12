@@ -11,7 +11,7 @@ from book2m4b.core.exceptions import ConversionCancelledError, ExtractionError
 from book2m4b.core.models import Book, Chapter, ConversionConfig, ProgressCallback, ProgressEvent
 from book2m4b.extractors.factory import create_extractor
 from book2m4b.packaging.m4b_builder import build_m4b
-from book2m4b.tts.edge_engine import EdgeTTSEngine
+from book2m4b.tts.factory import create_tts_engine
 from book2m4b.utils.ffmpeg_locator import locate_ffmpeg
 
 # Longitud máxima aproximada de texto para generar el audio de vista previa rápida
@@ -126,7 +126,7 @@ class Book2M4BConverter:
         selected = _select_chapters(book.chapters, config.selected_chapters)
         snippet = _build_preview_snippet(selected[0].text, max_chars=_PREVIEW_MAX_CHARS)
 
-        tts_engine = EdgeTTSEngine(config=config)
+        tts_engine = create_tts_engine(config=config)
         return await tts_engine.synthesize_text(snippet, preview_output)
 
     @staticmethod
@@ -150,8 +150,8 @@ class Book2M4BConverter:
             else "all"
         )
         key = (
-            f"{self.config.input_path.resolve()}::{self.config.voice}::{self.config.rate}::"
-            f"{self.config.pitch}::{chapters_key}::"
+            f"{self.config.input_path.resolve()}::{self.config.engine}::{self.config.voice}::"
+            f"{self.config.rate}::{self.config.pitch}::{chapters_key}::"
             f"p={int(self.config.read_parentheses)}::b={int(self.config.read_brackets)}"
         )
         digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]
@@ -196,7 +196,7 @@ class Book2M4BConverter:
         temp_dir.mkdir(parents=True, exist_ok=True)
 
         try:
-            tts_engine = EdgeTTSEngine(
+            tts_engine = create_tts_engine(
                 config=self.config,
                 ffmpeg_path=ffmpeg_paths.ffmpeg,
             )

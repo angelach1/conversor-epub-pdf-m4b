@@ -48,6 +48,7 @@ class ConversionConfig:
     selected_chapters: list[int] | None = None
     read_parentheses: bool = True
     read_brackets: bool = False
+    engine: str = "edge"
 
 
 @dataclass(slots=True)

@@ -101,11 +101,25 @@ def test_gui_builds_conversion_config_from_controls(tmp_path: Path) -> None:
         assert config.input_path == input_path
         assert config.output_path == output_path
         assert config.selected_chapters == [1, 3]
+        assert config.engine == "edge"
         assert config.voice == "es-ES-ElviraNeural"
         assert config.rate == "+10%"
         assert config.bitrate == "96k"
         assert config.read_parentheses is False
         assert config.read_brackets is True
+
+        # Cambiar el motor a Kokoro local y comprobar cambio dinámico de voces y config
+        app.audio_panel.set_engine("kokoro")
+        kokoro_config = app.build_conversion_config(output_path)
+        assert kokoro_config.engine == "kokoro"
+        assert kokoro_config.voice == "ef_dora"
+        assert "Offline" in app.audio_panel.voice_status_label.cget("text")
+
+        # Volver a Edge-TTS y comprobar restauración del catálogo Edge
+        app.audio_panel.set_engine("edge")
+        restored_config = app.build_conversion_config(output_path)
+        assert restored_config.engine == "edge"
+        assert restored_config.voice == "es-ES-ElviraNeural"
 
         # Verificar actualización visual del panel de progreso con evento granular
         app.progress_panel.update_from_event(

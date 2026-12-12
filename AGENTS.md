@@ -70,6 +70,20 @@ Actúa como un ingeniero de software senior especialista en Python para Windows.
 - Cancelación cooperativa en `core/exceptions.py` (`ConversionCancelledError`), `tts/edge_engine.py` y `pipeline/converter.py` (`cancel_event: threading.Event | None = None`).
 - Pruebas automatizadas de GUI en `tests/test_gui_smoke.py`.
 
+#### Fase 4 — Integración de Kokoro TTS local (`kokoro-onnx`) (COMPLETADA)
+- **Dependencias y modelo (`requirements.txt`, `pyproject.toml`, `core/models.py`)**:
+  - Añadidas `kokoro-onnx>=0.4.0` y `soundfile>=0.12.1` (compatibles con Python 3.10–3.13 en Windows sin PyTorch).
+  - `ConversionConfig`: añade `engine: str = "edge"` (`"edge"` o `"kokoro"`).
+- **Arquitectura multi-motor (`src/book2m4b/tts/`)**:
+  - `tts/base_engine.py`: clase abstracta `BaseTTSEngine` (`synthesize_chapters` y `synthesize_text`).
+  - `tts/edge_engine.py`: refactorizado como subclase de `BaseTTSEngine` manteniendo concurrencia, reintentos, caché, progreso por chunk y `cancel_event`.
+  - `tts/kokoro_engine.py`: `KokoroTTSEngine(BaseTTSEngine)` con catálogo `KOKORO_VOICES` (incluyendo `ef_dora`, `em_alex`, `em_santa` en español y voces en inglés/otros idiomas), conversión `rate_to_kokoro_speed` (`+10%` -> `1.1`), detección `detect_kokoro_lang` por prefijo, descarga automática con progreso de `kokoro-v1.0.onnx` y `voices-v1.0.bin` bajo `assets/models/kokoro/`, segmentación óptima (`max_chars=800`), concatenación WAV + conversión a MP3 vía `ffmpeg_runner.convert_wav_to_mp3(...)`, caché por capítulo y cancelación cooperativa.
+  - `tts/factory.py`: `create_tts_engine(config, ffmpeg_path)` conectado desde `pipeline/converter.py` (incluyendo `engine` en la clave de caché temporal).
+- **Integración CLI y GUI**:
+  - `cli/main.py`: añade `--engine {edge,kokoro}`, asigna `ef_dora` por defecto cuando `--engine kokoro` no indica `-v`, y soporta `--engine kokoro --list-voices` offline.
+  - `gui/widgets.py` y `gui/app.py`: selector **"Motor TTS"** (`Edge-TTS (Nube - Gratis)` vs `Kokoro TTS (Local - Offline)`) en `AudioSettingsPanel`, cambio dinámico de acentos y voces sin bloquear la UI, barra de progreso para descarga inicial de modelos (`stage="download"`) y propagación de `engine` tanto en vista previa como en generación M4B.
+- **Pruebas automatizadas**: `tests/test_kokoro_engine.py` y cobertura ampliada en `tests/test_gui_smoke.py`.
+
 ---
 
 ### ARQUITECTURA ACTUAL DEL PROYECTO
@@ -86,10 +100,14 @@ src/book2m4b/
 │   ├── text_cleaner.py        # clean_html_to_text, clean_pdf_text, normalize_text
 │   └── factory.py             # create_extractor(.epub / .pdf)
 ├── tts/
-│   ├── chunker.py             # Segmentación respetando párrafos y oraciones (~2800 chars)
-│   └── edge_engine.py         # EdgeTTSEngine asíncrono con semáforo, reintentos y progreso por chunk
+│   ├── __init__.py            # Re-exporta BaseTTSEngine, EdgeTTSEngine, KokoroTTSEngine y fábrica
+│   ├── base_engine.py         # Clase abstracta BaseTTSEngine
+│   ├── chunker.py             # Segmentación respetando párrafos y oraciones (2800 Edge / 800 Kokoro)
+│   ├── edge_engine.py         # EdgeTTSEngine asíncrono con semáforo, reintentos y progreso por chunk
+│   ├── factory.py             # create_tts_engine(config) -> EdgeTTSEngine | KokoroTTSEngine
+│   └── kokoro_engine.py       # KokoroTTSEngine local offline (kokoro-onnx + descarga automática)
 ├── packaging/
-│   ├── ffmpeg_runner.py       # Ejecución segura de ffmpeg/ffprobe en Windows (CREATE_NO_WINDOW)
+│   ├── ffmpeg_runner.py       # Ejecución segura de ffmpeg/ffprobe en Windows (CREATE_NO_WINDOW) y WAV->MP3
 │   ├── metadata_builder.py    # Generador ;FFMETADATA1 con tiempos exactos por capítulo
 │   └── m4b_builder.py         # Ensamblado final M4B (AAC + capítulos + portada attached_pic)
 ├── pipeline/
@@ -111,7 +129,8 @@ tests/
 ├── test_chunker.py            # Pruebas unitarias del segmentador de texto
 ├── test_epub_extractor.py     # Pruebas unitarias de limpieza HTML y extractor EPUB
 ├── test_pdf_extractor.py      # Pruebas unitarias de limpieza PDF, delimitadores, PdfExtractor y selección
-├── test_gui_smoke.py          # Pruebas smoke de widgets, build_conversion_config, --gui y cancelación
+├── test_gui_smoke.py          # Pruebas smoke de widgets, cambio de motor, --gui y cancelación
+├── test_kokoro_engine.py      # Pruebas unitarias e integración simulada de Kokoro TTS -> M4B
 ├── test_e2e_epub_to_m4b.py    # Prueba End-to-End real EPUB -> M4B (ffprobe + mutagen)
 └── test_e2e_pdf_to_m4b.py     # Prueba End-to-End real PDF -> M4B, selección de capítulos y vista previa
 ```
@@ -133,6 +152,10 @@ tests/
 # Generar una vista previa MP3 rápida
 .\venv\Scripts\python.exe -m book2m4b ruta\al\libro.pdf --preview
 
-# Convertir capítulos concretos a M4B
+# Convertir capítulos concretos a M4B con Edge-TTS
 .\venv\Scripts\python.exe -m book2m4b ruta\al\libro.pdf --chapters 1,2 --skip-parentheses -o salida.m4b
+
+# Listar voces locales de Kokoro TTS y convertir offline con Kokoro
+.\venv\Scripts\python.exe -m book2m4b --engine kokoro --list-voices
+.\venv\Scripts\python.exe -m book2m4b ruta\al\libro.pdf --engine kokoro -v ef_dora -o salida_kokoro.m4b
 ```

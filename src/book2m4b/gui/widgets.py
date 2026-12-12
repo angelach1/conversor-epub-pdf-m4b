@@ -11,6 +11,7 @@ import customtkinter as ctk
 from PIL import Image, ImageDraw
 
 from book2m4b.core.models import BookMetadata, Chapter, ProgressEvent
+from book2m4b.tts.kokoro_engine import DEFAULT_KOKORO_VOICE, KOKORO_VOICES
 
 # Paleta inspirada en las capturas de referencia (tonos cálidos en claro y pizarra en oscuro)
 PALETTE = {
@@ -60,6 +61,23 @@ DEFAULT_VOICES: list[dict[str, str]] = [
 ]
 
 BITRATE_OPTIONS: list[str] = ["64k", "96k", "128k"]
+
+# Motores TTS soportados en la interfaz
+ENGINE_OPTIONS: list[tuple[str, str]] = [
+    ("Edge-TTS (Nube - Gratis)", "edge"),
+    ("Kokoro TTS (Local - Offline)", "kokoro"),
+]
+
+# Opciones de idioma / acento para las voces locales de Kokoro
+KOKORO_ACCENT_OPTIONS: list[tuple[str, str]] = [
+    ("Español (es)", "es"),
+    ("Inglés EE. UU. (en-us)", "en-us"),
+    ("Inglés Reino Unido (en-gb)", "en-gb"),
+    ("Francés (fr-fr)", "fr-fr"),
+    ("Italiano (it)", "it"),
+    ("Portugués Brasil (pt-br)", "pt-br"),
+    ("Todas las voces Kokoro", ""),
+]
 
 # Caracteres prohibidos en nombres de archivo de Windows
 _INVALID_WIN_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
@@ -432,7 +450,7 @@ class ChapterListPanel(ctk.CTkFrame):
 
 
 class AudioSettingsPanel(ctk.CTkFrame):
-    """Panel derecho de ajustes de voz, velocidad, filtrado de texto, bitrate y vista previa."""
+    """Panel derecho de ajustes de motor, voz, velocidad, filtrado de texto, bitrate y vista previa."""
 
     def __init__(
         self,
@@ -448,8 +466,12 @@ class AudioSettingsPanel(ctk.CTkFrame):
         )
         self.grid_columnconfigure(0, weight=1)
 
-        self._all_voices: list[dict[str, str]] = list(DEFAULT_VOICES)
+        self._edge_voices: list[dict[str, str]] = list(DEFAULT_VOICES)
+        self._edge_catalog_loaded: bool = False
+        self._edge_catalog_fallback: bool = False
         self._label_to_voice_id: dict[str, str] = {}
+        self._engine_label_to_id: dict[str, str] = dict(ENGINE_OPTIONS)
+        self._engine_id_to_label: dict[str, str] = {eid: lbl for lbl, eid in ENGINE_OPTIONS}
         self._accent_label_to_prefix: dict[str, str] = dict(ACCENT_OPTIONS)
 
         # Título del panel
@@ -463,11 +485,35 @@ class AudioSettingsPanel(ctk.CTkFrame):
 
         ctk.CTkLabel(
             self,
-            text="Configura idioma, voz neuronal, velocidad y reglas de lectura",
+            text="Configura motor TTS, voz, velocidad y reglas de lectura",
             font=ctk.CTkFont(size=12),
             text_color=PALETTE["text_muted"],
             anchor="w",
-        ).grid(row=1, column=0, padx=16, pady=(0, 12), sticky="ew")
+        ).grid(row=1, column=0, padx=16, pady=(0, 10), sticky="ew")
+
+        # 0. Selector de motor TTS
+        ctk.CTkLabel(
+            self,
+            text="MOTOR TTS",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=PALETTE["text_muted"],
+            anchor="w",
+        ).grid(row=2, column=0, padx=16, pady=(0, 4), sticky="ew")
+
+        engine_labels = [label for label, _eid in ENGINE_OPTIONS]
+        self.engine_var = tk.StringVar(value=engine_labels[0])
+        self.engine_menu = ctk.CTkOptionMenu(
+            self,
+            variable=self.engine_var,
+            values=engine_labels,
+            command=self._on_engine_changed,
+            fg_color=PALETTE["surface_alt"],
+            button_color=PALETTE["accent"],
+            button_hover_color=PALETTE["accent_hover"],
+            text_color=PALETTE["text"],
+            height=34,
+        )
+        self.engine_menu.grid(row=3, column=0, padx=16, pady=(0, 10), sticky="ew")
 
         # 1. Selector de idioma / acento
         ctk.CTkLabel(
@@ -476,7 +522,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
             font=ctk.CTkFont(size=11, weight="bold"),
             text_color=PALETTE["text_muted"],
             anchor="w",
-        ).grid(row=2, column=0, padx=16, pady=(0, 4), sticky="ew")
+        ).grid(row=4, column=0, padx=16, pady=(0, 4), sticky="ew")
 
         accent_labels = [label for label, _prefix in ACCENT_OPTIONS]
         self.accent_var = tk.StringVar(value=accent_labels[0])
@@ -491,20 +537,21 @@ class AudioSettingsPanel(ctk.CTkFrame):
             text_color=PALETTE["text"],
             height=34,
         )
-        self.accent_menu.grid(row=3, column=0, padx=16, pady=(0, 12), sticky="ew")
+        self.accent_menu.grid(row=5, column=0, padx=16, pady=(0, 10), sticky="ew")
 
         # 2. Selector de voz
         voice_header = ctk.CTkFrame(self, fg_color="transparent")
-        voice_header.grid(row=4, column=0, padx=16, pady=(0, 4), sticky="ew")
+        voice_header.grid(row=6, column=0, padx=16, pady=(0, 4), sticky="ew")
         voice_header.grid_columnconfigure(0, weight=1)
 
-        ctk.CTkLabel(
+        self.voice_title_label = ctk.CTkLabel(
             voice_header,
             text="VOZ (EDGE-TTS)",
             font=ctk.CTkFont(size=11, weight="bold"),
             text_color=PALETTE["text_muted"],
             anchor="w",
-        ).grid(row=0, column=0, sticky="w")
+        )
+        self.voice_title_label.grid(row=0, column=0, sticky="w")
 
         self.voice_status_label = ctk.CTkLabel(
             voice_header,
@@ -526,11 +573,11 @@ class AudioSettingsPanel(ctk.CTkFrame):
             text_color=PALETTE["text"],
             height=34,
         )
-        self.voice_menu.grid(row=5, column=0, padx=16, pady=(0, 14), sticky="ew")
+        self.voice_menu.grid(row=7, column=0, padx=16, pady=(0, 12), sticky="ew")
 
         # 3. Slider de velocidad (-30% a +30% en pasos de 5%)
         rate_header = ctk.CTkFrame(self, fg_color="transparent")
-        rate_header.grid(row=6, column=0, padx=16, pady=(0, 4), sticky="ew")
+        rate_header.grid(row=8, column=0, padx=16, pady=(0, 4), sticky="ew")
         rate_header.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
@@ -561,10 +608,10 @@ class AudioSettingsPanel(ctk.CTkFrame):
             button_hover_color=PALETTE["accent_hover"],
         )
         self.rate_slider.set(0)
-        self.rate_slider.grid(row=7, column=0, padx=16, pady=(2, 2), sticky="ew")
+        self.rate_slider.grid(row=9, column=0, padx=16, pady=(2, 2), sticky="ew")
 
         rate_ticks = ctk.CTkFrame(self, fg_color="transparent")
-        rate_ticks.grid(row=8, column=0, padx=16, pady=(0, 14), sticky="ew")
+        rate_ticks.grid(row=10, column=0, padx=16, pady=(0, 12), sticky="ew")
         rate_ticks.grid_columnconfigure((0, 1, 2), weight=1)
         ctk.CTkLabel(
             rate_ticks, text="-30%", font=ctk.CTkFont(size=10), text_color=PALETTE["text_muted"]
@@ -584,7 +631,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
             border_width=1,
             corner_radius=8,
         )
-        delimiters_box.grid(row=9, column=0, padx=16, pady=(0, 14), sticky="ew")
+        delimiters_box.grid(row=11, column=0, padx=16, pady=(0, 12), sticky="ew")
         delimiters_box.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
@@ -643,7 +690,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
             font=ctk.CTkFont(size=11, weight="bold"),
             text_color=PALETTE["text_muted"],
             anchor="w",
-        ).grid(row=10, column=0, padx=16, pady=(0, 6), sticky="ew")
+        ).grid(row=12, column=0, padx=16, pady=(0, 6), sticky="ew")
 
         self.bitrate_var = tk.StringVar(value="64k")
         self.bitrate_selector = ctk.CTkSegmentedButton(
@@ -657,7 +704,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
             text_color=PALETTE["text"],
             height=32,
         )
-        self.bitrate_selector.grid(row=11, column=0, padx=16, pady=(0, 14), sticky="ew")
+        self.bitrate_selector.grid(row=13, column=0, padx=16, pady=(0, 12), sticky="ew")
 
         # 6. Vista previa rápida
         preview_box = ctk.CTkFrame(
@@ -667,7 +714,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
             border_width=1,
             corner_radius=8,
         )
-        preview_box.grid(row=12, column=0, padx=16, pady=(0, 16), sticky="ew")
+        preview_box.grid(row=14, column=0, padx=16, pady=(0, 16), sticky="ew")
         preview_box.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
@@ -700,32 +747,57 @@ class AudioSettingsPanel(ctk.CTkFrame):
     def _on_rate_changed(self, value: float) -> None:
         self.rate_value_label.configure(text=describe_rate(int(round(value))))
 
+    def _on_engine_changed(self, _choice: str) -> None:
+        engine = self.get_engine()
+        if engine == "kokoro":
+            self._accent_label_to_prefix = dict(KOKORO_ACCENT_OPTIONS)
+            accent_labels = [label for label, _prefix in KOKORO_ACCENT_OPTIONS]
+            self.accent_menu.configure(values=accent_labels)
+            self.accent_var.set(accent_labels[0])
+            self.voice_title_label.configure(text="VOZ (KOKORO LOCAL)")
+            self._refresh_voice_menu(preferred_voice=DEFAULT_KOKORO_VOICE)
+        else:
+            self._accent_label_to_prefix = dict(ACCENT_OPTIONS)
+            accent_labels = [label for label, _prefix in ACCENT_OPTIONS]
+            self.accent_menu.configure(values=accent_labels)
+            self.accent_var.set(accent_labels[0])
+            self.voice_title_label.configure(text="VOZ (EDGE-TTS)")
+            self._refresh_voice_menu(preferred_voice="es-ES-ElviraNeural")
+
     def _on_accent_changed(self, _choice: str) -> None:
         self._refresh_voice_menu()
 
     def set_voices(self, voices: list[dict[str, str]]) -> None:
         """Actualiza el catálogo completo de voces obtenido de `edge_tts.list_voices()`."""
         if voices:
-            self._all_voices = list(voices)
-        current_voice = self.get_voice()
-        self._refresh_voice_menu(preferred_voice=current_voice)
-        self.voice_status_label.configure(text=f"{len(self._label_to_voice_id)} voces")
+            self._edge_voices = list(voices)
+            self._edge_catalog_loaded = True
+            self._edge_catalog_fallback = False
+        if self.get_engine() == "edge":
+            current_voice = self.get_voice()
+            self._refresh_voice_menu(preferred_voice=current_voice)
 
     def set_voices_fallback(self) -> None:
         """Indica que se usa el catálogo local por defecto si falló la consulta remota."""
-        self.voice_status_label.configure(text="Voces locales")
+        self._edge_catalog_fallback = True
+        if self.get_engine() == "edge":
+            self.voice_status_label.configure(text="Voces locales")
 
     def _refresh_voice_menu(self, preferred_voice: str | None = None) -> None:
+        if self.get_engine() == "kokoro":
+            self._refresh_kokoro_voice_menu(preferred_voice=preferred_voice)
+            return
+
         prefix = self._accent_label_to_prefix.get(self.accent_var.get(), "").lower()
         filtered = [
             v
-            for v in self._all_voices
+            for v in self._edge_voices
             if not prefix
             or str(v.get("Locale", "")).lower().startswith(prefix)
             or str(v.get("ShortName", "")).lower().startswith(prefix)
         ]
         if not filtered:
-            filtered = list(self._all_voices)
+            filtered = list(self._edge_voices)
 
         # Ordenar priorizando Elvira y Alvaro cuando se muestra es-ES
         def _sort_key(v: dict[str, str]) -> tuple[int, str]:
@@ -761,13 +833,53 @@ class AudioSettingsPanel(ctk.CTkFrame):
 
         self.voice_menu.configure(values=labels)
         self.voice_var.set(selected_label or labels[0])
-        if self.voice_status_label.cget("text") != "Cargando catálogo...":
+        if self._edge_catalog_loaded:
             self.voice_status_label.configure(text=f"{len(labels)} voces")
+        elif self._edge_catalog_fallback:
+            self.voice_status_label.configure(text="Voces locales")
+
+    def _refresh_kokoro_voice_menu(self, preferred_voice: str | None = None) -> None:
+        lang_filter = self._accent_label_to_prefix.get(self.accent_var.get(), "").lower()
+        items = [
+            (voice_id, info)
+            for voice_id, info in KOKORO_VOICES.items()
+            if not lang_filter or info["lang"].lower() == lang_filter
+        ]
+        if not items:
+            items = list(KOKORO_VOICES.items())
+
+        self._label_to_voice_id.clear()
+        labels: list[str] = []
+        selected_label: str | None = None
+
+        for voice_id, info in items:
+            label = f"{info['label']} [{voice_id}]"
+            self._label_to_voice_id[label] = voice_id
+            labels.append(label)
+            if preferred_voice and voice_id == preferred_voice:
+                selected_label = label
+
+        self.voice_menu.configure(values=labels)
+        self.voice_var.set(selected_label or labels[0])
+        self.voice_status_label.configure(text=f"Offline ({len(labels)} voces)")
+
+    def get_engine(self) -> str:
+        """Devuelve el identificador del motor seleccionado (`'edge'` o `'kokoro'`)."""
+        return self._engine_label_to_id.get(self.engine_var.get(), "edge")
+
+    def set_engine(self, engine_id: str) -> None:
+        """Cambia programáticamente el motor TTS y refresca los desplegables dependientes."""
+        target_label = self._engine_id_to_label.get(engine_id.strip().lower())
+        if target_label is None:
+            raise ValueError(f"Motor TTS desconocido: '{engine_id}'")
+        self.engine_var.set(target_label)
+        self._on_engine_changed(target_label)
 
     def get_voice(self) -> str:
-        """Devuelve el `ShortName` de la voz seleccionada (ej. `es-ES-ElviraNeural`)."""
+        """Devuelve el identificador de la voz seleccionada para el motor actual."""
         label = self.voice_var.get()
-        return self._label_to_voice_id.get(label, "es-ES-AlvaroNeural")
+        default_voice = DEFAULT_KOKORO_VOICE if self.get_engine() == "kokoro" else "es-ES-AlvaroNeural"
+        return self._label_to_voice_id.get(label, default_voice)
 
     def get_rate(self) -> str:
         """Devuelve la velocidad actual en formato Edge-TTS (ej. `+10%`)."""
@@ -792,6 +904,7 @@ class AudioSettingsPanel(ctk.CTkFrame):
     def set_enabled(self, enabled: bool, allow_preview: bool = False) -> None:
         """Habilita o bloquea todos los controles del panel de ajustes."""
         state = "normal" if enabled else "disabled"
+        self.engine_menu.configure(state=state)
         self.accent_menu.configure(state=state)
         self.voice_menu.configure(state=state)
         self.rate_slider.configure(state=state)
@@ -895,6 +1008,9 @@ class ProgressActionPanel(ctk.CTkFrame):
         """Traduce un `ProgressEvent` del motor a progreso visual y etiqueta detallada."""
         if event.stage == "extraction":
             ratio = 0.05 if event.current >= event.total else 0.02
+            text = event.message
+        elif event.stage == "download":
+            ratio = 0.02 + 0.06 * min(1.0, event.current / max(1, event.total))
             text = event.message
         elif event.stage == "tts":
             total_ch = max(1, event.total)

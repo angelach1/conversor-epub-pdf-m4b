@@ -229,6 +229,7 @@ class Book2M4BApp(ctk.CTk):
             selected_chapters=selected_chapters,
             read_parentheses=self.audio_panel.get_read_parentheses(),
             read_brackets=self.audio_panel.get_read_brackets(),
+            engine=self.audio_panel.get_engine(),
         )
 
     # ------------------------------------------------------------------

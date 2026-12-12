@@ -13,6 +13,7 @@ from rich.table import Table
 from book2m4b.core.exceptions import Book2M4BError
 from book2m4b.core.models import ConversionConfig, ProgressEvent
 from book2m4b.pipeline.converter import Book2M4BConverter
+from book2m4b.tts.kokoro_engine import DEFAULT_KOKORO_VOICE, KOKORO_VOICES
 
 console = Console()
 
@@ -31,17 +32,47 @@ async def _fetch_voices(prefix_filter: str) -> list[dict[str, str]]:
     ]
 
 
-def _print_voices(prefix_filter: str) -> int:
-    """Muestra en una tabla Rich las voces disponibles de edge-tts."""
-    voices = asyncio.run(_fetch_voices(prefix_filter))
+def _filter_kokoro_voices(prefix_filter: str) -> list[dict[str, str]]:
+    """Devuelve las voces locales de Kokoro filtradas opcionalmente por prefijo o descripción."""
+    needle = prefix_filter.strip().lower()
+    entries: list[dict[str, str]] = []
+    for voice_id, info in KOKORO_VOICES.items():
+        if (
+            not needle
+            or needle in voice_id.lower()
+            or needle in info["lang"].lower()
+            or needle in info["locale"].lower()
+            or needle in info["label"].lower()
+        ):
+            entries.append(
+                {
+                    "ShortName": voice_id,
+                    "Locale": f"{info['locale']} ({info['lang']})",
+                    "Gender": info["label"],
+                }
+            )
+    return entries
+
+
+def _print_voices(prefix_filter: str, engine: str = "edge") -> int:
+    """Muestra en una tabla Rich las voces disponibles para el motor elegido."""
+    if engine == "kokoro":
+        voices = _filter_kokoro_voices(prefix_filter)
+        title_prefix = "Voces locales Kokoro TTS"
+        third_col = "Descripción"
+    else:
+        voices = asyncio.run(_fetch_voices(prefix_filter))
+        title_prefix = "Voces Edge-TTS"
+        third_col = "Género"
+
     if not voices:
         console.print(f"[yellow]No se encontraron voces con el filtro '{prefix_filter}'.[/yellow]")
         return 0
 
-    table = Table(title=f"Voces disponibles ({len(voices)})")
+    table = Table(title=f"{title_prefix} ({len(voices)})")
     table.add_column("Nombre corto", style="cyan", no_wrap=True)
     table.add_column("Idioma", style="green")
-    table.add_column("Género", style="magenta")
+    table.add_column(third_col, style="magenta")
 
     for voice in sorted(voices, key=lambda v: str(v.get("ShortName", ""))):
         table.add_row(
@@ -138,10 +169,19 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--engine",
+        choices=["edge", "kokoro"],
+        default="edge",
+        help="Motor de síntesis de voz a utilizar: 'edge' (nube) o 'kokoro' (local offline).",
+    )
+    parser.add_argument(
         "-v",
         "--voice",
-        default="es-ES-AlvaroNeural",
-        help="Voz de Edge-TTS a utilizar (por defecto: es-ES-AlvaroNeural).",
+        default=None,
+        help=(
+            "Voz a utilizar (por defecto: es-ES-AlvaroNeural para edge, "
+            "ef_dora para kokoro)."
+        ),
     )
     parser.add_argument(
         "--rate",
@@ -207,7 +247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.list_voices is not None:
-        return _print_voices(args.list_voices)
+        return _print_voices(args.list_voices, engine=args.engine)
 
     if args.gui or args.input_file is None:
         from book2m4b.gui import launch_gui
@@ -218,6 +258,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     input_path = args.input_file.resolve()
     read_parentheses = not args.skip_parentheses
     read_brackets = args.read_brackets
+    selected_voice = args.voice or (
+        DEFAULT_KOKORO_VOICE if args.engine == "kokoro" else "es-ES-AlvaroNeural"
+    )
 
     if args.list_chapters:
         return _print_chapters(
@@ -242,13 +285,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         config = ConversionConfig(
             input_path=input_path,
             output_path=preview_output,
-            voice=args.voice,
+            voice=selected_voice,
             rate=args.rate,
             bitrate=args.bitrate,
             keep_temp=args.keep_temp,
             selected_chapters=selected_chapters,
             read_parentheses=read_parentheses,
             read_brackets=read_brackets,
+            engine=args.engine,
         )
         console.print(
             f"[bold cyan]Book2M4B[/bold cyan] -> Generando vista previa de [white]{input_path.name}[/white]"
@@ -269,13 +313,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = ConversionConfig(
         input_path=input_path,
         output_path=output_path,
-        voice=args.voice,
+        voice=selected_voice,
         rate=args.rate,
         bitrate=args.bitrate,
         keep_temp=args.keep_temp,
         selected_chapters=selected_chapters,
         read_parentheses=read_parentheses,
         read_brackets=read_brackets,
+        engine=args.engine,
     )
 
     console.print(f"[bold cyan]Book2M4B[/bold cyan] -> Convirtiendo [white]{input_path.name}[/white]")
